@@ -1,0 +1,183 @@
+import Foundation
+
+/// A visual the model drew — an SVG image or an HTML fragment — made safe to
+/// show in the chat.
+///
+/// The markup is checked and cleaned when the artifact is made, so the app can
+/// render whatever it is handed without checking again: no scripts, no event
+/// handlers, no links that leave the page. What a model writes is untrusted
+/// text, and a small model writes it worse than a careful one.
+public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case svg
+        case html
+
+        /// How to name this kind when telling the model what happened.
+        var article: String { self == .svg ? "an SVG image" : "an HTML visual" }
+    }
+
+    public var id: UUID
+    public var kind: Kind
+    /// A short name for the visual, never empty.
+    public var title: String
+    /// The cleaned markup, safe to render as it is.
+    public var markup: String
+
+    public init(id: UUID = UUID(), kind: Kind, title: String, markup: String) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.markup = markup
+    }
+
+    /// Why markup cannot be shown. The message is written for the model, so it
+    /// can fix its call and try again.
+    public enum Failure: Error, CustomStringConvertible {
+        case empty
+        /// Over this, a visual is a wall of markup rather than a picture.
+        case tooLong(Int)
+        case notAnSVG
+        case notMarkup
+
+        public var description: String {
+            switch self {
+            case .empty: return "There is no markup to show."
+            case .tooLong(let count): return "That is \(count) characters of markup, over the \(VisualArtifact.maximumCharacters) allowed."
+            case .notAnSVG: return "The content is not an SVG: it has no <svg ...> element."
+            case .notMarkup: return "The content is not markup: it has no tags such as <div> or <circle>."
+            }
+        }
+    }
+
+    /// Longest markup accepted, counted before cleaning.
+    public static let maximumCharacters = 60_000
+
+    /// Makes an artifact from what the model wrote. Throws `Failure` when the
+    /// content cannot be shown.
+    public init(kind: Kind, title: String, content: String) throws {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw Failure.empty }
+        guard trimmed.count <= Self.maximumCharacters else { throw Failure.tooLong(trimmed.count) }
+        let cleaned = Self.sanitize(Self.unfence(trimmed), kind: kind)
+        switch kind {
+        case .svg:
+            guard cleaned.range(of: "<svg", options: .caseInsensitive) != nil else { throw Failure.notAnSVG }
+        case .html:
+            guard cleaned.range(of: #"<[a-zA-Z]"#, options: .regularExpression) != nil else { throw Failure.notMarkup }
+        }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.init(kind: kind, title: name.isEmpty ? (kind == .svg ? "Image" : "Visual") : name, markup: cleaned)
+    }
+
+    /// Makes an artifact from a `show_visual` call's arguments, working out the
+    /// kind from the content when it is missing or unclear.
+    public static func artifact(from arguments: JSONValue) throws -> VisualArtifact {
+        let content = arguments["content"]?.stringValue ?? ""
+        let named = (arguments["kind"]?.stringValue ?? "").lowercased()
+        let kind: Kind
+        switch named {
+        case "svg", "image": kind = .svg
+        case "html", "page", "web": kind = .html
+        // Anything else — "plan", "chart", a typo — is no format: the content says.
+        default: kind = content.lowercased().contains("<svg") ? .svg : .html
+        }
+        return try VisualArtifact(kind: kind, title: arguments["title"]?.stringValue ?? "", content: content)
+    }
+
+    /// Removes markdown code fences around markup. Small models wrap what they
+    /// write in ```svg or ```xml often enough that unwrapping it here keeps the
+    /// chat's own preview from showing the raw source.
+    static func unfence(_ text: String) -> String {
+        var result = text
+        if let opening = result.range(of: #"^\s*```[a-zA-Z]*\s*\n"#, options: .regularExpression) {
+            result = String(result[opening.upperBound...])
+        }
+        if let closing = result.range(of: #"\n?\s*```\s*$"#, options: .regularExpression) {
+            result = String(result[..<closing.lowerBound])
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Cleans markup so it can be shown: no code runs, no handler fires, and
+    /// nothing loads from or navigates to another page.
+    static func sanitize(_ markup: String, kind: Kind) -> String {
+        var text = markup
+        // Elements that run code or load whole pages of their own.
+        for tag in ["script", "iframe", "object", "embed", "frame", "frameset", "applet"] {
+            text = removePaired(tag, from: text)
+            text = replace("(?i)<\(tag)\\b[^>]*/?>", in: text, with: " ")
+        }
+        // A page that redirects itself.
+        text = replace(#"(?i)<meta[^>]*http-equiv\s*=\s*("|')?\s*refresh\s*\1[^>]*>"#, in: text, with: " ")
+        // SVG: a foreignObject carries arbitrary HTML into the image.
+        if kind == .svg { text = removePaired("foreignObject", from: text) }
+        // Event handler attributes: onclick, onload, onerror, ...
+        text = replace(#"(?i)\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s">]+)"#, in: text, with: " ")
+        // URLs that run code or load a page of their own. A quoted value first,
+        // then the unquoted one. The first letter of the scheme may be written
+        // as an entity (`&#106;avascript:`), so both spellings are matched;
+        // "avascript:" on its own is no scheme anything uses.
+        let attr = #"(href|src|xlink:href|action|formaction)(\s*=\s*)"#
+        let entity = #"(?:&#(?:0*106|x0*6a);?|&colon;)?"#
+        let scheme = #"(?:javascript|avascript|vbscript|bscript|livescript|data\s*:\s*text\s*/\s*html)"#
+        text = replace("(?i)\(attr)([\"'])\\s*\(entity)\\s*\(scheme)[^\"']*([\"'])", in: text, with: "$1$2$3about:blank$4")
+        text = replace("(?i)\(attr)\(entity)\\s*\(scheme)[^\\s\">]*", in: text, with: "$1$2about:blank")
+        return text
+    }
+
+    static func removePaired(_ tag: String, from html: String) -> String {
+        replace("(?is)<\(tag)\\b[^>]*>.*?</\(tag)\\s*>", in: html, with: " ")
+    }
+
+    static func replace(_ pattern: String, in text: String, with replacement: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        return regex.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: replacement)
+    }
+}
+
+/// Shows the user a visual the model draws: a chart, diagram, plan or mockup as
+/// SVG or HTML, rendered right in the chat. Without it, a model that could draw
+/// could only describe its drawing, or post markup the user would have to read.
+public struct ShowVisualTool: Tool {
+    public init() {}
+
+    public var spec: ToolSpec {
+        ToolSpec(
+            name: BuiltInTool.visual.rawValue,
+            description:
+                "Show the user a visual you draw: a chart, diagram, floor plan, mockup or image as SVG or HTML, rendered in the chat for them to see. Put the complete markup in `content`. They see it as soon as you call this, so do not repeat the markup in your reply.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "kind": [
+                        "type": "string",
+                        "enum": .array([.string("svg"), .string("html")]),
+                        "description": "svg for images, diagrams and plans; html for a rich page. Guessed from the content when left out.",
+                    ],
+                    "title": ["type": "string", "description": "Short name for the visual, e.g. \"Floor plan\""],
+                    "content": ["type": "string", "description": "The complete SVG or HTML markup"],
+                ],
+                "required": ["content"],
+            ])
+    }
+
+    public func summary(for arguments: JSONValue) -> String {
+        let title = arguments["title"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
+        return title.isEmpty ? "Drew a visual" : "Drew “\(title)”"
+    }
+
+    public func call(_ arguments: JSONValue) async -> ToolResult {
+        let artifact: VisualArtifact
+        do {
+            artifact = try VisualArtifact.artifact(from: arguments)
+        } catch {
+            return .error("\(error) Fix `content` and call again.")
+        }
+        let named = artifact.title == "Image" || artifact.title == "Visual"
+        return ToolResult(
+            named
+            ? "Shown \(artifact.kind.article) to the user in the chat. They can see it now; do not repeat the markup in your reply."
+            : "Shown \(artifact.kind.article) “\(artifact.title)” to the user in the chat. They can see it now; do not repeat the markup in your reply.")
+    }
+}

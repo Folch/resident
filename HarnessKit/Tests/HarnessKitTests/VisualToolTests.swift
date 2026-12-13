@@ -1,0 +1,235 @@
+import Foundation
+import Testing
+
+@testable import HarnessKit
+
+struct VisualArtifactTests {
+    static let square = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="tomato"/></svg>"#
+
+    @Test func acceptsAPlainSVG() throws {
+        let artifact = try VisualArtifact(kind: .svg, title: "Square", content: Self.square)
+        #expect(artifact.kind == .svg)
+        #expect(artifact.title == "Square")
+        #expect(artifact.markup.contains("<svg"))
+        #expect(artifact.markup.contains("tomato"))
+    }
+
+    @Test func acceptsAnHTMLFragment() throws {
+        let artifact = try VisualArtifact(kind: .html, title: "Card", content: "<div class=\"card\"><h1>Hello</h1></div>")
+        #expect(artifact.kind == .html)
+        #expect(artifact.markup.contains("<h1>"))
+    }
+
+    @Test func rejectsPlainText() {
+        #expect(throws: VisualArtifact.Failure.self) {
+            _ = try VisualArtifact(kind: .svg, title: "", content: "just words, no markup")
+        }
+    }
+
+    @Test func rejectsNonSVGWhenSVGIsAskedFor() {
+        #expect(throws: VisualArtifact.Failure.self) {
+            _ = try VisualArtifact(kind: .svg, title: "", content: "<div>not an svg</div>")
+        }
+    }
+
+    @Test func rejectsEmptyContent() {
+        #expect(throws: VisualArtifact.Failure.self) {
+            _ = try VisualArtifact(kind: .svg, title: "", content: "   \n ")
+        }
+    }
+
+    @Test func rejectsOverlongContent() {
+        #expect(throws: VisualArtifact.Failure.self) {
+            _ = try VisualArtifact(
+                kind: .svg, title: "", content: "<svg>" + String(repeating: "x", count: VisualArtifact.maximumCharacters + 1))
+        }
+    }
+
+    @Test func givesAnUntitledVisualAName() throws {
+        #expect(try VisualArtifact(kind: .svg, title: "  ", content: Self.square).title == "Image")
+        #expect(try VisualArtifact(kind: .html, title: "", content: "<p>x</p>").title == "Visual")
+    }
+
+    @Test func unwrapsMarkdownFences() throws {
+        let fenced = "```svg\n" + Self.square + "\n```"
+        let artifact = try VisualArtifact(kind: .svg, title: "", content: fenced)
+        #expect(!artifact.markup.contains("```"))
+        #expect(artifact.markup.hasPrefix("<svg"))
+    }
+
+    @Test func removesScriptElements() throws {
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: #"<div>Hi</div><script>steal(document.cookie)</script>"#)
+        #expect(!artifact.markup.contains("script"))
+        #expect(!artifact.markup.contains("cookie"))
+        #expect(artifact.markup.contains("Hi"))
+    }
+
+    @Test func removesEventHandlers() throws {
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: #"<div onclick="alert(1)" ONLOAD='x()'>Hi</div>"#)
+        #expect(!artifact.markup.lowercased().contains("onclick"))
+        #expect(!artifact.markup.lowercased().contains("onload"))
+        #expect(artifact.markup.contains("Hi"))
+    }
+
+    @Test func removesJavascriptURLs() throws {
+        let quoted = try VisualArtifact(
+            kind: .html, title: "", content: #"<a href="javascript:alert(1)">x</a>"#)
+        #expect(!quoted.markup.lowercased().contains("javascript:"))
+        let unquoted = try VisualArtifact(kind: .html, title: "", content: #"<a href=javascript:alert(1)>x</a>"#)
+        #expect(!unquoted.markup.lowercased().contains("javascript:"))
+    }
+
+    @Test func removesEntityObfuscatedJavascriptURLs() throws {
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: #"<a href="&#106;avascript:alert(1)">x</a>"#)
+        #expect(!artifact.markup.contains("avascript:"))
+    }
+
+    @Test func removesEmbeddedPages() throws {
+        let artifact = try VisualArtifact(
+            kind: .html, title: "",
+            content: #"<div>Hi</div><iframe src="https://evil.example"></iframe><object data="x"></object>"#)
+        #expect(!artifact.markup.lowercased().contains("iframe"))
+        #expect(!artifact.markup.lowercased().contains("object"))
+        #expect(artifact.markup.contains("Hi"))
+    }
+
+    @Test func removesForeignObjectFromSVG() throws {
+        let artifact = try VisualArtifact(
+            kind: .svg, title: "",
+            content: #"<svg><foreignObject><div onclick="x()">inside</div></foreignObject><circle r="4"/></svg>"#)
+        #expect(!artifact.markup.contains("foreignObject"))
+        #expect(!artifact.markup.contains("onclick"))
+        #expect(artifact.markup.contains("<circle"))
+    }
+
+    @Test func worksOutTheKindFromTheArguments() throws {
+        let svg = try VisualArtifact.artifact(from: ["content": .string(Self.square)])
+        #expect(svg.kind == .svg)
+        let html = try VisualArtifact.artifact(from: ["content": .string("<p>page</p>"), "kind": .string("html")])
+        #expect(html.kind == .html)
+        let named = try VisualArtifact.artifact(from: ["content": .string("<p>x</p>"), "kind": .string("PLAN")])
+        #expect(named.kind == .html)
+    }
+}
+
+struct ShowVisualToolTests {
+    static let barChart = #"""
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40">
+          <rect x="4" y="20" width="12" height="16" fill="steelblue"/>
+          <rect x="24" y="8" width="12" height="28" fill="tomato"/>
+          <text x="30" y="38" font-size="4">sales</text>
+        </svg>
+        """#
+
+    @Test func showsAnSVGAndKeepsTheMarkupOutOfTheReply() async {
+        let result = await ShowVisualTool().call(["content": .string(Self.barChart), "title": .string("Sales chart")])
+        #expect(!result.isError)
+        #expect(result.text.contains("Sales chart"))
+        // The model must not be handed its own markup back: it costs context.
+        #expect(!result.text.contains("<svg"))
+        #expect(!result.text.contains("<rect"))
+    }
+
+    @Test func showsAnUntitledVisual() async {
+        let result = await ShowVisualTool().call(["content": .string(Self.barChart)])
+        #expect(!result.isError)
+        #expect(result.text.contains("an SVG image"))
+    }
+
+    @Test func showsAnHTMLPage() async {
+        let result = await ShowVisualTool().call(["kind": .string("html"), "content": .string("<h1>Hi</h1>"), "title": .string("Note")])
+        #expect(!result.isError)
+        #expect(result.text.contains("an HTML visual"))
+    }
+
+    @Test func missingContentIsAnError() async {
+        let result = await ShowVisualTool().call(["title": "Nothing"])
+        #expect(result.isError)
+    }
+
+    @Test func nonMarkupContentIsAnErrorTheModelCanFix() async {
+        let result = await ShowVisualTool().call(["kind": .string("svg"), "content": .string("a drawing described in words")])
+        #expect(result.isError)
+        #expect(result.text.contains("SVG"))
+        #expect(result.text.contains("call again"))
+    }
+
+    @Test func summaryNamesTheVisual() {
+        let tool = ShowVisualTool()
+        #expect(tool.summary(for: ["title": .string("Floor plan")]) == "Drew “Floor plan”")
+        #expect(tool.summary(for: [:]) == "Drew a visual")
+    }
+
+    @Test func isDeclaredWithItsArguments() {
+        let spec = ShowVisualTool().spec
+        #expect(spec.name == "show_visual")
+        #expect(spec.parameters["required"]?.arrayValue?.compactMap(\.stringValue) == ["content"])
+        #expect(spec.description.contains("SVG"))
+    }
+
+    @Test func isOnTheBuiltInAgents() {
+        #expect(HarnessPreset.assistant.tools.contains(.visual))
+        #expect(HarnessPreset.coder.tools.contains(.visual))
+        // The plain chat has no tools at all and stays that way.
+        #expect(HarnessPreset.chat.tools.isEmpty)
+    }
+}
+
+struct PresetVisualMigrationTests {
+    /// A preset saved before Visuals existed: version 3, no `show_visual` in it.
+    static let oldPreset = #"""
+        {
+          "id": "A0000000-0000-4000-8000-000000000001",
+          "name": "Assistant",
+          "symbol": "sparkles",
+          "summary": "old",
+          "systemPrompt": "old",
+          "tools": ["web_search", "save_memory"],
+          "connectors": [],
+          "servers": [],
+          "thinking": "low",
+          "maxOutputTokens": 2048,
+          "isBuiltIn": true,
+          "version": 3
+        }
+        """#
+
+    @Test func oldPresetsGainVisuals() throws {
+        let preset = try JSONDecoder().decode(HarnessPreset.self, from: Data(Self.oldPreset.utf8))
+        #expect(preset.tools.contains(.visual))
+        #expect(preset.tools.count == 3)
+    }
+
+    @Test func toollessPresetsStayToolless() throws {
+        let chatPreset = #"""
+            {
+              "id": "A0000000-0000-4000-8000-000000000003",
+              "name": "Chat",
+              "symbol": "bubble.left",
+              "summary": "old",
+              "systemPrompt": "old",
+              "tools": [],
+              "connectors": [],
+              "servers": [],
+              "thinking": "off",
+              "maxOutputTokens": 2048,
+              "isBuiltIn": true,
+              "version": 3
+            }
+            """#
+        let preset = try JSONDecoder().decode(HarnessPreset.self, from: Data(chatPreset.utf8))
+        #expect(preset.tools.isEmpty)
+    }
+
+    @Test func currentPresetsKeepTheirTools() throws {
+        let data = try JSONEncoder().encode(HarnessPreset.assistant)
+        let preset = try JSONDecoder().decode(HarnessPreset.self, from: data)
+        #expect(preset.tools.contains(.visual))
+        // Encoded once, decoded again: no duplicate.
+        let again = try JSONDecoder().decode(HarnessPreset.self, from: try JSONEncoder().encode(preset))
+        #expect(again.tools.filter { $0 == .visual }.count == 1)
+    }
+}

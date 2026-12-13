@@ -44,7 +44,12 @@ struct MarkdownView: View {
                     RoundedRectangle(cornerRadius: 1.5).fill(.quaternary).frame(width: 3)
                 }
         case .code(let language, let code):
-            CodeBlockView(language: language, code: code)
+            // A fenced svg or html block is shown as the picture it draws.
+            if let artifact = VisualRendering.artifact(language: language, code: code) {
+                VisualCardView(artifact: artifact)
+            } else {
+                CodeBlockView(language: language, code: code)
+            }
         case .table(let rows):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
