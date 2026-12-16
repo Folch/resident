@@ -70,6 +70,23 @@ struct MarkdownBlockTests {
         }
     }
 
+    @Test func aLineOfManyTagsIsTidiedInOnePass() throws {
+        // The parse re-runs with every batch of tokens that arrives, and the
+        // tidy used to rescan the line from its start for every tag in it:
+        // a line of a few thousand tags held the parse for a good fraction
+        // of a second, per batch, and the batches come fast. The search moves
+        // forward only now, and the line goes through in a blink.
+        let breaks = String(repeating: "word<br>", count: 4_000)
+        let details = String(repeating: "<details>x", count: 4_000)
+        for line in [breaks, details] {
+            let started = Date()
+            let blocks = MarkdownBlock.parse(line)
+            let elapsed = Date().timeIntervalSince(started)
+            #expect(elapsed < 0.3, "Tidying the line took \(elapsed) seconds")
+            #expect(!blocks.isEmpty)
+        }
+    }
+
     @Test func stillTidiesHtmlOutsideFences() {
         let blocks = MarkdownBlock.parse("Use <br> here\n<details><summary>More</summary>inner</details>")
         let text = blocks.map { String(describing: $0) }.joined(separator: "\n")

@@ -160,13 +160,20 @@ public enum MarkdownBlock: Equatable, Sendable {
     /// the code after it would render as a drawing. The word joiner is no
     /// whitespace, so even at the line's start the trimmed line stops before
     /// the fence; the space keeps the text apart mid-line.
+    ///
+    /// The search moves forward only, one pass for the whole line: what stands
+    /// in for a tag never holds the tag itself, so nothing behind the cursor
+    /// is missed. The parse re-runs with every batch of tokens, and a line of
+    /// many tags must not cost a pass per tag.
     private static func replacingFenceSafe(tag: String, in text: String, with replacement: String) -> String {
         guard text.contains(tag) else { return text }
         var result = text
-        while let range = result.range(of: tag) {
-            let after = result[range.upperBound...]
-            let lineBreak = after.trimmingCharacters(in: .whitespaces).hasPrefix("```") ? " \u{2060}" : "\n"
-            result.replaceSubrange(range, with: replacement + lineBreak)
+        var searchStart = result.startIndex
+        while searchStart != result.endIndex, let found = result[searchStart...].range(of: tag) {
+            let lineBreak = opensFence(result[found.upperBound...]) ? " \u{2060}" : "\n"
+            let inserted = replacement + lineBreak
+            result.replaceSubrange(found, with: inserted)
+            searchStart = result.index(found.lowerBound, offsetBy: inserted.count)
         }
         return result
     }
@@ -175,18 +182,47 @@ public enum MarkdownBlock: Equatable, Sendable {
     /// line trim into a fence: when only whitespace comes before the tag and
     /// the text after it opens one, a space and a word joiner stand in, for
     /// the reason `replacingFenceSafe` gives. `<details>` carries no line
-    /// break, so unlike that one it only guards the line's own start.
+    /// break, so unlike that one it only guards the line's own start. The
+    /// search moves forward only, for the reason `replacingFenceSafe` gives.
     private static func removingTagWithoutInventingAFence(tag: String, in text: String) -> String {
         guard text.contains(tag) else { return text }
         var result = text
-        while let range = result.range(of: tag) {
-            let before = result[..<range.lowerBound]
-            let after = result[range.upperBound...]
-            let atLineStart = before.trimmingCharacters(in: .whitespaces).isEmpty
-            let exposesFence = after.trimmingCharacters(in: .whitespaces).hasPrefix("```")
-            result.replaceSubrange(range, with: atLineStart && exposesFence ? " \u{2060}" : "")
+        var searchStart = result.startIndex
+        while searchStart != result.endIndex, let found = result[searchStart...].range(of: tag) {
+            let standsIn = opensFence(result[found.upperBound...]) && onlyWhitespaceBefore(result, found.lowerBound)
+            let inserted = standsIn ? " \u{2060}" : ""
+            result.replaceSubrange(found, with: inserted)
+            searchStart = result.index(found.lowerBound, offsetBy: inserted.count)
         }
         return result
+    }
+
+    /// Whether the first thing that is not whitespace in `text` opens a fence.
+    /// Read forward only: trimming the whole rest of the line per tag would
+    /// rescan it. The whitespace set is the one the parse trims lines with:
+    /// it holds the zero-width space too, and a fence behind one is a fence
+    /// the trim would still see.
+    private static func opensFence(_ text: Substring) -> Bool {
+        let spaces = CharacterSet.whitespaces
+        var cursor = text.startIndex
+        while cursor != text.endIndex {
+            guard let scalar = text[cursor].unicodeScalars.first, spaces.contains(scalar) else { break }
+            cursor = text.index(after: cursor)
+        }
+        return text[cursor...].hasPrefix("```")
+    }
+
+    /// Whether only whitespace comes before `index` in `text`, read backwards
+    /// for the reason `opensFence` reads forward.
+    private static func onlyWhitespaceBefore(_ text: String, _ index: String.Index) -> Bool {
+        let spaces = CharacterSet.whitespaces
+        var cursor = index
+        while cursor != text.startIndex {
+            let previous = text.index(before: cursor)
+            guard let scalar = text[previous].unicodeScalars.first, spaces.contains(scalar) else { return false }
+            cursor = previous
+        }
+        return true
     }
 
     private static func heading(_ line: String) -> MarkdownBlock? {
