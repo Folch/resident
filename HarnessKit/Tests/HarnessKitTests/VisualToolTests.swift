@@ -188,6 +188,28 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains(##"href="/local""##))
     }
 
+    @Test func decodesEveryEntityInAValue() throws {
+        // Two entities in a row: the second one is found at a position the
+        // first one's replacement had already moved, and missing it left a
+        // javascript: scheme for the browser to decode.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: "<a href=\"&#106;&#97;vascript:alert(1)\">x</a>")
+        #expect(artifact.markup.contains("about:blank"), "\(artifact.markup)")
+    }
+
+    @Test func survivesWideCharactersBeforeEntities() throws {
+        // An emoji is one character but two UTF-16 units: converting a
+        // position found in the original to an index in the shortened string
+        // ran past its end and trapped the app. The value itself stays, as
+        // an emoji before a scheme breaks the scheme in the browser too.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: "<a href=\"😀😀&#106;avascript:alert(1)\">x</a>")
+        #expect(artifact.markup.contains("😀"), "\(artifact.markup)")
+        let plain = try VisualArtifact(
+            kind: .html, title: "", content: "<a href=\"😀&#65;\">x</a>")
+        #expect(plain.markup.contains("😀"), "\(plain.markup)")
+    }
+
     // MARK: Review: cropped SVGs
 
     @Test func addsViewBoxFromTheStatedSize() throws {

@@ -223,26 +223,35 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         }
         // Numeric entities, decimal and hexadecimal.
         for pattern in ["&#0*(\\d+);", "&#x0*([0-9a-fA-F]+);"] {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            let source = text as NSString
-            var decoded = text
-            var offset = 0
-            regex.enumerateMatches(in: decoded, range: NSRange(location: 0, length: source.length)) { match, _, _ in
-                guard let match, let digits = Range(match.range(at: 1), in: decoded),
-                    let code = UInt32(decoded[digits], radix: pattern.hasPrefix("&#x") ? 16 : 10),
-                    let scalar = Unicode.Scalar(code)
-                else { return }
-                let start = decoded.index(decoded.startIndex, offsetBy: match.range.location - offset)
-                let end = decoded.index(start, offsetBy: match.range.length)
-                decoded.replaceSubrange(start..<end, with: String(Character(scalar)))
-                offset += match.range.length - String(scalar).utf16.count
-            }
-            text = decoded
+            text = decodingNumericEntities(in: text, pattern: pattern)
         }
         // Whitespace and control characters anywhere in the value are noise a
         // browser skips inside a scheme.
         let kept = text.unicodeScalars.filter { !$0.properties.isWhitespace && $0.value >= 0x20 && $0 != "\u{7F}" }
         return String(kept).lowercased()
+    }
+
+    /// `text` with the numeric entities matching `pattern` replaced by the
+    /// characters they name. The replacements go in back to front, in UTF-16
+    /// coordinates, so each lands where its match was found: converting a
+    /// position found in one string to an index in another that has already
+    /// changed length lands somewhere else, or past its end.
+    private static func decodingNumericEntities(in text: String, pattern: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        var matches: [NSTextCheckingResult] = []
+        regex.enumerateMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) { match, _, _ in
+            if let match { matches.append(match) }
+        }
+        var result = text
+        for match in matches.reversed() {
+            guard let whole = Range(match.range, in: result),
+                let digits = Range(match.range(at: 1), in: result),
+                let code = UInt32(result[digits], radix: pattern.hasPrefix("&#x") ? 16 : 10),
+                let scalar = Unicode.Scalar(code)
+            else { continue }
+            result.replaceSubrange(whole, with: String(Character(scalar)))
+        }
+        return result
     }
 
     /// Whether a decoded URL value is a scheme that runs code or is a page of
