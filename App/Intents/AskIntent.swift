@@ -210,6 +210,10 @@ enum ActionRun {
         _ action: Action, chat: ChatModel, begin: @escaping @MainActor () -> Void
     ) async throws -> String {
         let app = AppModel.shared
+        // A visual drawn in an action turn would be seen by nobody: the action
+        // hands back reply text only. Set before the turn begins so the visual
+        // tool is not offered; the chat keeps its place in Resident either way.
+        chat.showsVisualsToUser = false
         let progress = action.progress
         // Progress is the agent's steps: each reply or tool call it makes is one.
         // It also creeps forward inside a step. iOS lets a long action carry on for
