@@ -79,12 +79,14 @@ struct VisualWebView: UIViewRepresentable {
 
 /// A drawn visual in the chat: the picture, not its markup. A visual that does
 /// not fit — too tall or wider than the card — gets a "Show more" button that
-/// opens it full screen, where it can be scrolled and panned.
+/// opens it full screen, where it can be scrolled and panned. Its markup stays
+/// one tap away under the source button, selectable and copyable.
 struct VisualCardView: View {
     let artifact: VisualArtifact
     /// Size of the full content as measured inside the web view.
     @State private var size = VisualSize()
     @State private var viewing = false
+    @State private var sourceVisible = false
 
     /// How tall the inline card grows before it offers "Show more".
     private static let inlineCap: CGFloat = 420
@@ -121,6 +123,7 @@ struct VisualCardView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary))
         .fullScreenCover(isPresented: $viewing) { VisualFullScreenView(artifact: artifact) }
+        .sheet(isPresented: $sourceVisible) { VisualSourceView(artifact: artifact) }
     }
 
     private var header: some View {
@@ -137,9 +140,54 @@ struct VisualCardView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(Color(.tertiarySystemFill), in: Capsule())
+            Button { sourceVisible = true } label: {
+                Image(systemName: "curlybraces")
+                    .font(.caption)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Show the markup")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+}
+
+/// The markup of a visual as code: selectable, copyable, and the way to read
+/// what the picture was drawn from.
+struct VisualSourceView: View {
+    let artifact: VisualArtifact
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(artifact.markup)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .background(Color(.secondarySystemBackground))
+            .navigationTitle(artifact.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copied ? "Copied" : "Copy") {
+                        UIPasteboard.general.string = artifact.markup
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            copied = false
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
