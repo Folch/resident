@@ -274,14 +274,16 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// The value of a URL attribute as a browser would read it: entities decoded
-    /// (`&#74;`, `&#x6A;`, `&colon;`, `&Tab;`, with or without the closing
-    /// semicolon), whitespace and control characters dropped, case folded.
+    /// (`&#74;`, `&#x6A;`, `&#X6A;`, `&colon;`, `&Tab;`, with or without the
+    /// closing semicolon), whitespace and control characters dropped, case folded.
     static func decodedURL(_ value: String) -> String {
         var text = decodingNamedEntities(in: value)
         // Numeric entities, decimal and hexadecimal, the closing semicolon
         // included or not: the parser decodes both and reports the missing one.
-        for pattern in ["&#0*(\\d+);?", "&#x0*([0-9a-fA-F]+);?"] {
-            text = decodingNumericEntities(in: text, pattern: pattern)
+        // The x of a hexadecimal entity is a letter like any other, written
+        // either way: `&#X6A;` names the same character as `&#x6A;`.
+        for (pattern, radix) in [("&#0*(\\d+);?", 10), ("&#[xX]0*([0-9a-fA-F]+);?", 16)] {
+            text = decodingNumericEntities(in: text, pattern: pattern, radix: radix)
         }
         // Whitespace and control characters anywhere in the value are noise a
         // browser skips inside a scheme.
@@ -308,7 +310,7 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// coordinates, so each lands where its match was found: converting a
     /// position found in one string to an index in another that has already
     /// changed length lands somewhere else, or past its end.
-    private static func decodingNumericEntities(in text: String, pattern: String) -> String {
+    private static func decodingNumericEntities(in text: String, pattern: String, radix: Int) -> String {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
         var matches: [NSTextCheckingResult] = []
         regex.enumerateMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) { match, _, _ in
@@ -318,7 +320,7 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         for match in matches.reversed() {
             guard let whole = Range(match.range, in: result),
                 let digits = Range(match.range(at: 1), in: result),
-                let code = UInt32(result[digits], radix: pattern.hasPrefix("&#x") ? 16 : 10),
+                let code = UInt32(result[digits], radix: radix),
                 let scalar = Unicode.Scalar(code)
             else { continue }
             result.replaceSubrange(whole, with: String(Character(scalar)))

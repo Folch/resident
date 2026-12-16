@@ -218,6 +218,7 @@ struct VisualArtifactTests {
             "&#74;avascript:alert(1)", "java&#9;script:alert(1)", "JaVaScRiPt:alert(1)",
             "  javascript:alert(1)", "java&Tab;script:alert(1)", "java&NewLine;script:alert(1)",
             "&#74avascript:alert(1)", "javascript&#58alert(1)",
+            "&#X6A;avascript:alert(1)", "&#X6A;&#X61;vascript:alert(1)",
             "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
         ] {
             let artifact = try VisualArtifact(
