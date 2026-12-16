@@ -121,6 +121,9 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         // before it is judged, so an entity, a capital letter or a stray tab in
         // the scheme (`&#74;avascript:`, `java&#9;script:`) is the same scheme.
         text = neutralizeDangerousURLs(in: text)
+        // An SVG with a fixed size but no viewBox would be cropped, not scaled,
+        // when the card shrinks it.
+        if kind == .svg { text = addViewBoxIfNeeded(in: text) }
         return text
     }
 
@@ -244,6 +247,46 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
             return rest.hasPrefix("text/html") || rest.hasPrefix("application/xhtml")
         }
         return false
+    }
+
+    /// Gives an SVG that states its own pixel size but carries no `viewBox` the
+    /// viewBox those numbers describe, so `max-width: 100%` scales the whole
+    /// drawing into the card instead of showing its top-left corner.
+    static func addViewBoxIfNeeded(in markup: String) -> String {
+        let pattern = "(?i)<svg\\b[^>]*>"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+            let match = regex.firstMatch(in: markup, range: NSRange(markup.startIndex..., in: markup)),
+            let tagRange = Range(match.range, in: markup)
+        else { return markup }
+        let tag = String(markup[tagRange])
+        guard tag.range(of: "viewbox", options: .caseInsensitive) == nil else { return markup }
+        guard let width = lengthAttribute("width", in: tag), let height = lengthAttribute("height", in: tag),
+            width > 0, height > 0
+        else { return markup }
+        let inserted = " viewBox=\"0 0 \(Self.number(width)) \(Self.number(height))\""
+        var result = markup
+        result.replaceSubrange(tagRange, with: "<svg" + inserted + String(tag.dropFirst(4)))
+        return result
+    }
+
+    /// A length attribute's value in points: `800`, `800px`, ` 800.5`. Nil when
+    /// it is not an absolute length (`100%`, a style, missing).
+    static func lengthAttribute(_ name: String, in tag: String) -> Double? {
+        let pattern = "(?i)\\b\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+            let match = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag))
+        else { return nil }
+        let group = [2, 3, 4].compactMap { index -> String? in
+            guard let range = Range(match.range(at: index), in: tag) else { return nil }
+            return String(tag[range])
+        }.first
+        guard let group else { return nil }
+        let digits = group.prefix { $0.isNumber || $0 == "." }
+        return Double(digits)
+    }
+
+    static func number(_ value: Double) -> String {
+        String(format: "%g", value)
     }
 }
 

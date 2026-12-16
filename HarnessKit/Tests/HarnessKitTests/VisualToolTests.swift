@@ -187,6 +187,36 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains(##"href="#top""##))
         #expect(artifact.markup.contains(##"href="/local""##))
     }
+
+    // MARK: Review: cropped SVGs
+
+    @Test func addsViewBoxFromTheStatedSize() throws {
+        // Fixed width and height without a viewBox crop the drawing to its
+        // top-left corner when the card scales it down.
+        let artifact = try VisualArtifact(
+            kind: .svg, title: "",
+            content: #"<svg width="800" height="600"><rect width="800" height="600"/></svg>"#)
+        #expect(artifact.markup.contains(#"viewBox="0 0 800 600""#))
+    }
+
+    @Test func keepsAnExistingViewBox() throws {
+        let artifact = try VisualArtifact(kind: .svg, title: "", content: Self.square)
+        #expect(artifact.markup.contains(#"viewBox="0 0 10 10""#))
+        #expect(artifact.markup.lowercased().components(separatedBy: "viewbox").count == 2)
+    }
+
+    @Test func leavesAnSvgWithNoStatedSizeAlone() throws {
+        let artifact = try VisualArtifact(
+            kind: .svg, title: "", content: #"<svg><circle r="4"/></svg>"#)
+        #expect(!artifact.markup.lowercased().contains("viewbox"))
+    }
+
+    @Test func readsAPixelSuffixOnAStatedSize() throws {
+        let artifact = try VisualArtifact(
+            kind: .svg, title: "",
+            content: #"<svg width="300px" height="200px"><rect/></svg>"#)
+        #expect(artifact.markup.contains(#"viewBox="0 0 300 200""#))
+    }
 }
 
 struct ShowVisualToolTests {
