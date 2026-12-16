@@ -361,9 +361,11 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// A length attribute's value in points: `800`, `800px`, ` 800.5`. Nil when
-    /// it is not an absolute length (`100%`, a style, missing).
+    /// it is not an absolute length (`100%`, a style, missing). The name must
+    /// stand alone: `stroke-width` is not `width`, so the attribute cannot be
+    /// the tail of a longer name.
     static func lengthAttribute(_ name: String, in tag: String) -> Double? {
-        let pattern = "(?i)\\b\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
+        let pattern = "(?i)(?<![a-zA-Z0-9_-])\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
         guard let regex = try? NSRegularExpression(pattern: pattern),
             let match = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag))
         else { return nil }

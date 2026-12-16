@@ -288,6 +288,20 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains(#"viewBox="0 0 300 200""#))
     }
 
+    @Test func readsTheStatedSizeNotAPresentationAttribute() throws {
+        // stroke-width is not width: the hyphen is a word boundary to the old
+        // pattern, so it read 3 as the width and distorted the drawing. The
+        // real size now wins, and a lone stroke-width adds no viewBox.
+        let artifact = try VisualArtifact(
+            kind: .svg, title: "",
+            content: #"<svg stroke-width="3" width="800" height="600"><rect/></svg>"#)
+        #expect(artifact.markup.contains(#"viewBox="0 0 800 600""#))
+        let noWidth = try VisualArtifact(
+            kind: .svg, title: "",
+            content: #"<svg stroke-width="3" height="600"><rect/></svg>"#)
+        #expect(!noWidth.markup.lowercased().contains("viewbox"))
+    }
+
     @Test func leavesAResponsiveWidthAlone() throws {
         // A percentage is relative to the page, not a stated pixel size: a
         // viewBox built from it would distort a drawing meant to scale.
