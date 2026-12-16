@@ -214,21 +214,33 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// The value of a URL attribute as a browser would read it: entities decoded
-    /// (`&#74;`, `&#x6A;`, `&colon;`, `&tab;`), whitespace and control characters
-    /// dropped, case folded.
+    /// (`&#74;`, `&#x6A;`, `&colon;`, `&Tab;`, with or without the closing
+    /// semicolon), whitespace and control characters dropped, case folded.
     static func decodedURL(_ value: String) -> String {
-        var text = value
-        for (entity, character) in [("&colon;", ":"), ("&tab;", "\t"), ("&newline;", "\n")] {
-            text = text.replacingOccurrences(of: entity, with: character)
-        }
-        // Numeric entities, decimal and hexadecimal.
-        for pattern in ["&#0*(\\d+);", "&#x0*([0-9a-fA-F]+);"] {
+        var text = decodingNamedEntities(in: value)
+        // Numeric entities, decimal and hexadecimal, the closing semicolon
+        // included or not: the parser decodes both and reports the missing one.
+        for pattern in ["&#0*(\\d+);?", "&#x0*([0-9a-fA-F]+);?"] {
             text = decodingNumericEntities(in: text, pattern: pattern)
         }
         // Whitespace and control characters anywhere in the value are noise a
         // browser skips inside a scheme.
         let kept = text.unicodeScalars.filter { !$0.properties.isWhitespace && $0.value >= 0x20 && $0 != "\u{7F}" }
         return String(kept).lowercased()
+    }
+
+    /// `text` with the named entities the standard defines replaced by their
+    /// characters, in whichever case they were written: the parser decodes
+    /// `&Tab;` and `&tab;` alike, and a scheme with a tab inside it is the
+    /// scheme with the tab removed.
+    private static func decodingNamedEntities(in text: String) -> String {
+        var result = text
+        for (name, character) in [("colon", ":"), ("tab", "\t"), ("newline", "\n")] {
+            guard let regex = try? NSRegularExpression(pattern: "(?i)&\(name);") else { continue }
+            result = regex.stringByReplacingMatches(
+                in: result, range: NSRange(result.startIndex..., in: result), withTemplate: NSRegularExpression.escapedTemplate(for: character))
+        }
+        return result
     }
 
     /// `text` with the numeric entities matching `pattern` replaced by the

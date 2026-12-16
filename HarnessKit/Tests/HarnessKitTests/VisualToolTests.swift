@@ -165,17 +165,18 @@ struct VisualArtifactTests {
 
     @Test func removesSchemesHiddenByEntitiesCaseOrWhitespace() throws {
         // A browser decodes entities and ignores case and stray characters
-        // inside a scheme, so the check has to see what it sees.
+        // inside a scheme, so the check has to see what it sees. Each value
+        // must come out as about:blank: an assertion on the spelling alone
+        // would pass even when the entity split the scheme in two.
         for value in [
             "&#74;avascript:alert(1)", "java&#9;script:alert(1)", "JaVaScRiPt:alert(1)",
-            "  javascript:alert(1)", "java&Tab;script:alert(1)",
+            "  javascript:alert(1)", "java&Tab;script:alert(1)", "java&NewLine;script:alert(1)",
+            "&#74avascript:alert(1)", "javascript&#58alert(1)",
             "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
         ] {
             let artifact = try VisualArtifact(
                 kind: .html, title: "", content: "<a href=\"\(value)\">x</a>")
-            let markup = artifact.markup.lowercased()
-            #expect(!markup.contains("avascript"), "\(value) got through")
-            #expect(!markup.contains("text/html"), "\(value) got through")
+            #expect(artifact.markup.contains("about:blank"), "\(value) survived as \(artifact.markup)")
         }
     }
 
