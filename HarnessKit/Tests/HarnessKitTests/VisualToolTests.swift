@@ -191,6 +191,41 @@ struct VisualArtifactTests {
         #expect(hidden.markup.contains("Hi"))
     }
 
+    @Test func anUnterminatedStartTagCannotFuseWithTheWrappersScript() throws {
+        // The payload's `<script` never closes: left in the page it swallows
+        // the wrapper's own measuring `<script nonce=…>` as its attributes and
+        // hands that nonce to whatever the tag points at. The tag and
+        // everything after it go, the drawing before it stays.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: "<p>hi</p><script src=http://127.0.0.1:8799/x.js")
+        #expect(artifact.markup.contains("<p>hi</p>"))
+        #expect(!artifact.markup.lowercased().contains("<script"))
+        #expect(!artifact.markup.contains("127.0.0.1"))
+        // The broken tail can hide inside a quoted attribute: the whole
+        // unterminated tag goes from its own bracket, quote-aware.
+        let nested = try VisualArtifact(
+            kind: .html, title: "", content: "<p>ok</p><div title=\"x <script y")
+        #expect(nested.markup.contains("ok"))
+        #expect(!nested.markup.lowercased().contains("script"))
+        // Not only scripts: any start tag with no `>` to close it goes.
+        let iframe = try VisualArtifact(
+            kind: .html, title: "", content: "<div>Hi</div><iframe src=\"https://evil.example/x\"")
+        #expect(iframe.markup.contains("Hi"))
+        #expect(!iframe.markup.lowercased().contains("<iframe"))
+        let bare = try VisualArtifact(kind: .html, title: "", content: "<div>Hi</div><br")
+        #expect(bare.markup.contains("Hi"))
+        #expect(!bare.markup.lowercased().contains("<br"))
+    }
+
+    @Test func aClosedTagWithABracketInsideItsValueIsLeftAlone() throws {
+        // The bracket inside the quoted value does not close the tag and the
+        // bracket after the value is not a stray one: the tag is closed and
+        // the text after it, `<` and all, is untouched.
+        let text = "<div title=\"x > y\">kept</div> a < b"
+        let artifact = try VisualArtifact(kind: .html, title: "", content: text)
+        #expect(artifact.markup == text)
+    }
+
     @Test func worksOutTheKindFromTheArguments() throws {
         let svg = try VisualArtifact.artifact(from: ["content": .string(Self.square)])
         #expect(svg.kind == .svg)
@@ -226,31 +261,33 @@ struct VisualArtifactTests {
         #expect(second.markup == "B|<div>one</div>")
     }
 
-    @Test func aWallOfUnclosedTagsDoesNotStallTheCleaning() throws {
+    @Test func aWallOfUnclosedTagsDoesNotStallTheCleaning() {
         // The cleaning patterns ran their `[^>]*` to the end of the text from
         // every open tag they met when no `>` followed: at this size the
         // scan held the main thread for seconds. The scans are direct now,
         // and the wall goes through in a blink. Nothing in it is a complete
-        // tag: the text stays as it is, inert.
+        // tag, so the unterminated pass takes the whole wall with it: there
+        // is nothing to fuse with the page's own script, and nothing to show.
         let wall = "</script>" + String(repeating: "<script", count: 8_569)
         #expect(wall.count <= VisualArtifact.maximumCharacters)
         let started = Date()
-        let artifact = try VisualArtifact(kind: .html, title: "", content: wall)
+        let cleaned = VisualArtifact.sanitize(wall, kind: .html)
         let elapsed = Date().timeIntervalSince(started)
         #expect(elapsed < 2.0, "Cleaning the wall took \(elapsed) seconds")
-        #expect(artifact.markup == wall)
+        #expect(cleaned == "</script>")
     }
 
-    @Test func aWallOfUnclosedSvgTagsDoesNotStallTheViewBoxScan() throws {
+    @Test func aWallOfUnclosedSvgTagsDoesNotStallTheViewBoxScan() {
         // The viewBox scan read the first `<svg` start tag by pattern too,
-        // and the same wall of open tags stalled it just as long.
+        // and the same wall of open tags stalled it just as long. The wall
+        // has no complete tag: the unterminated pass empties it.
         let wall = String(repeating: "<svg", count: 15_000)
         #expect(wall.count <= VisualArtifact.maximumCharacters)
         let started = Date()
-        let artifact = try VisualArtifact(kind: .svg, title: "", content: wall)
+        let cleaned = VisualArtifact.sanitize(wall, kind: .svg)
         let elapsed = Date().timeIntervalSince(started)
         #expect(elapsed < 2.0, "Cleaning the wall took \(elapsed) seconds")
-        #expect(artifact.markup == wall)
+        #expect(cleaned.isEmpty)
     }
 
     // MARK: Review: handler spellings and ordinary text

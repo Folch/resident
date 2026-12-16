@@ -196,6 +196,11 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         // An SVG with a fixed size but no viewBox would be cropped, not scaled,
         // when the card shrinks it.
         if kind == .svg { text = addViewBoxIfNeeded(in: text) }
+        // A start tag with no `>` to close it runs to the end of the text. The
+        // parser drops it and everything after, and in the page it would fuse
+        // with the wrapper's measuring script and hand that script's nonce to
+        // whatever the tag pointed at. It goes, and the rest with it.
+        text = removeUnclosedTags(from: text)
         return text
     }
 
@@ -392,10 +397,12 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
 
     /// The handlers among a tag's attributes, in any spelling: separated by a
     /// space (`onclick=`), by a slash (`<svg/onload=`) or by nothing at all
-    /// (`src="x"onerror=`). The separator before the name is consumed with it;
-    /// the value is quoted, and an unquoted value stops before the characters
+    /// (`src="x"onerror=`). A space or a slash is consumed with the handler,
+    /// but a quote is only looked for, never taken: it is the value before the
+    /// handler closing, and dropping it would leave that value unterminated.
+    /// The value is quoted, and an unquoted value stops before the characters
     /// that could belong to the tag rather than to the value.
-    static let handlerPattern = #"(?i)(?:^|[\s/"'])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=]+)"#
+    static let handlerPattern = #"(?i)(?:^|[\s/]|(?<=["']))on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=]+)"#
 
     /// Removes event handler attributes from the start tags in `markup`. Only
     /// start tags are touched: `Set once = 3` in a paragraph, or `one = 1` in an
@@ -412,34 +419,7 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
                 rest = rest.dropFirst()
                 continue
             }
-            // The tag ends at the first bracket outside a quoted attribute
-            // value: a parser holds a value open past a bracket inside it, so
-            // `src="a>b" onerror=…` is one tag with a handler, not two.
-            var inValue: Character?
-            var valueMayOpen = false
-            var end: String.Index?
-            var cursor = rest.index(after: rest.startIndex)
-            while cursor != rest.endIndex {
-                let character = rest[cursor]
-                if let holder = inValue {
-                    if character == holder { inValue = nil }
-                } else {
-                    if character == "\"" || character == "'" {
-                        if valueMayOpen { inValue = character }
-                        valueMayOpen = false
-                    } else if character == "=" {
-                        valueMayOpen = true
-                    } else if !character.isWhitespace {
-                        valueMayOpen = false
-                    }
-                    if character == ">" {
-                        end = cursor
-                        break
-                    }
-                }
-                cursor = rest.index(after: cursor)
-            }
-            guard let end else {
+            guard let end = endOfStartTag(in: rest) else {
                 // An unclosed tag: nothing after it opens another one.
                 result += String(rest)
                 return result
@@ -453,6 +433,69 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
                 head.replaceSubrange(attributes.startIndex..<close, with: cleaned)
             }
             result += "<" + head
+            rest = rest[rest.index(after: end)...]
+        }
+        result += String(rest)
+        return result
+    }
+
+    /// The index of the `>` that closes the start tag at the start of `rest`:
+    /// the first bracket outside a quoted attribute value, because a parser
+    /// holds a value open past a bracket inside it, so `src="a>b" onerror=…`
+    /// is one tag with a handler, not two. Nil when no such bracket follows
+    /// and the tag runs to the end of the text.
+    static func endOfStartTag(in rest: Substring) -> String.Index? {
+        var inValue: Character?
+        var valueMayOpen = false
+        var cursor = rest.index(after: rest.startIndex)
+        while cursor != rest.endIndex {
+            let character = rest[cursor]
+            if let holder = inValue {
+                if character == holder { inValue = nil }
+            } else {
+                if character == "\"" || character == "'" {
+                    if valueMayOpen { inValue = character }
+                    valueMayOpen = false
+                } else if character == "=" {
+                    valueMayOpen = true
+                } else if !character.isWhitespace {
+                    valueMayOpen = false
+                }
+                if character == ">" {
+                    return cursor
+                }
+            }
+            cursor = rest.index(after: cursor)
+        }
+        return nil
+    }
+
+    /// Drops an unterminated start tag — a `<` and a name with no `>` to close
+    /// it — and everything after it. The parser throws an unterminated tag
+    /// away at the end of the text, so nothing after it survives either. Left
+    /// in the page it is worse than useless: an unclosed `<script src=…`
+    /// swallows the wrapper's own `<script nonce=…>` as its attributes and
+    /// hands the wrapper's nonce to whatever the tag points at. Taking the
+    /// tag and the rest with it makes that fusion impossible.
+    static func removeUnclosedTags(from text: String) -> String {
+        var result = ""
+        var rest = Substring(text)
+        while let open = rest.firstIndex(of: "<") {
+            result += rest[..<open]
+            rest = rest[open...]
+            // A start tag: a letter right after the bracket.
+            guard let name = rest.dropFirst().first, name.isASCII, name.isLetter else {
+                result += "<"
+                rest = rest.dropFirst()
+                continue
+            }
+            // The tag ends at the first bracket outside a quoted attribute
+            // value. No such bracket means the tag runs to the end of the
+            // text: it and everything after it are thrown away.
+            guard let end = endOfStartTag(in: rest) else {
+                return result
+            }
+            result += String(rest[...end])
             rest = rest[rest.index(after: end)...]
         }
         result += String(rest)
