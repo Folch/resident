@@ -34,6 +34,9 @@ struct VisualWebView: UIViewRepresentable {
         configuration.userContentController.add(context.coordinator, name: "residentVisualSize")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        // A long press on a link opens the system's preview of its target,
+        // a way out of the card the delegate never sees.
+        webView.allowsLinkPreview = false
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -202,7 +205,9 @@ struct VisualFullScreenView: View {
         NavigationStack {
             ScrollView {
                 VisualWebView(artifact: artifact, interactive: true) { size in
-                    height = max(size.height, 1)
+                    // Bounded: markup asking for an absurd height would ask
+                    // the screen for the same.
+                    height = min(max(size.height, 1), 100_000)
                 }
                 .frame(height: height == 0 ? nil : height)
                 .padding(.vertical, 8)
