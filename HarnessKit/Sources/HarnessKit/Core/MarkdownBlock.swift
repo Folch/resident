@@ -143,9 +143,24 @@ public enum MarkdownBlock: Equatable, Sendable {
             result = result.replacingOccurrences(of: tag, with: "")
         }
         result = result.replacingOccurrences(of: "<summary>", with: "**")
-        result = result.replacingOccurrences(of: "</summary>", with: "**\n")
+        result = replacingFenceSafe(tag: "</summary>", in: result, with: "**")
         for tag in ["<br>", "<br/>", "<br />"] {
-            result = result.replacingOccurrences(of: tag, with: "\n")
+            result = replacingFenceSafe(tag: tag, in: result, with: "")
+        }
+        return result
+    }
+
+    /// Every occurrence of `tag` replaced, followed by the line break it stood
+    /// for — unless the text right after it opens or closes a fence. The parse
+    /// reads lines, and a fence the tidying invented is one the fence tracking
+    /// above never saw: the code after it would render as a drawing.
+    private static func replacingFenceSafe(tag: String, in text: String, with replacement: String) -> String {
+        guard text.contains(tag) else { return text }
+        var result = text
+        while let range = result.range(of: tag) {
+            let after = result[range.upperBound...]
+            let lineBreak = after.trimmingCharacters(in: .whitespaces).hasPrefix("```") ? " " : "\n"
+            result.replaceSubrange(range, with: replacement + lineBreak)
         }
         return result
     }

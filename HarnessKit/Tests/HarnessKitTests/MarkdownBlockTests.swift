@@ -31,6 +31,18 @@ struct MarkdownBlockTests {
         #expect(block?.code.contains("**") == false)
     }
 
+    @Test func tidyingDoesNotInventAFence() {
+        // The br stands for a line break, but the text right after it opens a
+        // fence: breaking there would make the parse read a fence the tidying
+        // invented, and the code after it as a drawing.
+        let blocks = MarkdownBlock.parse("hola<br>```svg\n<svg viewBox=\"0 0 2 2\"></svg>\n```")
+        let languages = blocks.compactMap { block -> String? in
+            if case .code(let language, _, _) = block { return language }
+            return nil
+        }
+        #expect(!languages.contains("svg"), "\(blocks)")
+    }
+
     @Test func stillTidiesHtmlOutsideFences() {
         let blocks = MarkdownBlock.parse("Use <br> here\n<details><summary>More</summary>inner</details>")
         let text = blocks.map { String(describing: $0) }.joined(separator: "\n")
