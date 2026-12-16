@@ -145,12 +145,12 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         // Elements that run code or load whole pages of their own.
         for tag in ["script", "iframe", "object", "embed", "frame", "frameset", "applet"] {
             text = removePaired(tag, from: text)
-            text = replace("(?i)<\(tag)\\b[^>]*/?>", in: text, with: " ")
+            text = removeStartTags(of: tag, from: text)
         }
         // Every meta element goes, quoted or not: a meta refresh sends the page
         // elsewhere with no spelling a regex can list, and a visual needs no
         // other meta element.
-        text = replace("(?i)<meta\\b[^>]*>", in: text, with: " ")
+        text = removeStartTags(of: "meta", from: text)
         // SVG: a foreignObject carries arbitrary HTML into the image.
         if kind == .svg { text = removePaired("foreignObject", from: text) }
         // Event handler attributes: onclick, onload, onerror, ... Removed inside
@@ -167,11 +167,131 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         return text
     }
 
+    /// Removes a paired element — `<tag …> … </tag>` and everything between —
+    /// scanned directly instead of by pattern: the pattern's `[^>]*` rescans
+    /// the rest of the text from every opening it meets when no `>` follows,
+    /// and a reply can be a wall of those.
     static func removePaired(_ tag: String, from html: String) -> String {
         // Without a closing tag anywhere the scan has nothing to pair with,
         // and it walks the whole text from every opening it finds: skip it.
         guard html.range(of: "</\(tag)", options: .caseInsensitive) != nil else { return html }
-        return replace("(?is)<\(tag)\\b[^>]*>.*?</\(tag)\\s*>", in: html, with: " ")
+        var result = ""
+        var rest = Substring(html)
+        while let open = rest.firstIndex(of: "<") {
+            result += rest[..<open]
+            rest = rest[open...]
+            guard tagNameEnd(of: tag, in: rest) != nil else {
+                result += "<"
+                rest = rest.dropFirst()
+                continue
+            }
+            // The opening tag ends at the first `>`, the way `[^>]*>` reads
+            // it. A tag that never closes runs to the end of the text, and
+            // nothing after it — no other opening, no closer — can complete
+            // a pair either: the scan ends here.
+            guard let tagEnd = rest.firstIndex(of: ">") else {
+                result += String(rest)
+                return result
+            }
+            // The pair ends at the first closing tag after the opening. With
+            // no closing tag after this one, no later opening has one either:
+            // the scan ends here too.
+            guard let pairEnd = endOfPairedTag(tag, in: rest, from: tagEnd) else {
+                result += String(rest)
+                return result
+            }
+            result += " "
+            rest = rest[pairEnd...]
+        }
+        result += String(rest)
+        return result
+    }
+
+    /// Removes the start tags of `tag` — `<tag …>` or `<tag …/>`, in any case,
+    /// quoted or not — and nothing else, scanned directly for the same reason
+    /// `removePaired` is: a pattern's `[^>]*` rescans everything after it from
+    /// every `<tag` when no `>` follows.
+    static func removeStartTags(of tag: String, from text: String) -> String {
+        var result = ""
+        var rest = Substring(text)
+        while let open = rest.firstIndex(of: "<") {
+            result += rest[..<open]
+            rest = rest[open...]
+            guard tagNameEnd(of: tag, in: rest) != nil else {
+                result += "<"
+                rest = rest.dropFirst()
+                continue
+            }
+            // The tag ends at the first `>`. An unclosed one runs to the end
+            // of the text: no later `<tag` can close either, and the scan
+            // ends here.
+            guard let tagEnd = rest.firstIndex(of: ">") else {
+                result += String(rest)
+                return result
+            }
+            result += " "
+            rest = rest[rest.index(after: tagEnd)...]
+        }
+        result += String(rest)
+        return result
+    }
+
+    /// The index just past the tag name when the tag at the start of `rest` —
+    /// a `<` and a name — is `tag`, the way `<tag\b` reads the pattern: the
+    /// name's letters, in any case, and the character after them not attached
+    /// to a longer name. `<scriptx` and `<script5` are not `<script`;
+    /// `<script/`, `<script ` and `<script>` are.
+    static func tagNameEnd(of tag: String, in rest: Substring) -> String.Index? {
+        nameEndIfStandalone(of: tag, in: rest, from: rest.index(after: rest.startIndex))
+    }
+
+    /// The index just past the run of name letters starting at `from` when
+    /// that run is `tag` in any case and stands on its own: a letter, digit
+    /// or underscore right after it continues a longer name, and `<scriptx`
+    /// is not `<script`, the word boundary of the pattern.
+    static func nameEndIfStandalone(of tag: String, in text: Substring, from start: String.Index) -> String.Index? {
+        var cursor = start
+        while cursor != text.endIndex {
+            let character = text[cursor]
+            guard character.isASCII, character.isLetter else { break }
+            cursor = text.index(after: cursor)
+        }
+        let name = text[start..<cursor]
+        guard name.count == tag.count, name.lowercased() == tag.lowercased() else { return nil }
+        if cursor != text.endIndex {
+            let next = text[cursor]
+            if next.isLetter || next.isNumber || next == "_" { return nil }
+        }
+        return cursor
+    }
+
+    /// The index just past the first closing tag of `tag` at or after `from`:
+    /// `</tag`, in any case, then only whitespace, then `>`, the way
+    /// `</tag\s*>` reads it. Nil when no closing tag follows.
+    static func endOfPairedTag(_ tag: String, in text: Substring, from start: String.Index) -> String.Index? {
+        var rest = text[start...]
+        while let open = rest.firstIndex(of: "<") {
+            rest = rest[open...]
+            // A closing bracket with the name right after it: the pattern
+            // spells the tag out, so `</ script>` is not a closing tag.
+            let afterBracket = rest.index(after: rest.startIndex)
+            guard afterBracket != rest.endIndex, rest[afterBracket] == "/",
+                let nameEnd = nameEndIfStandalone(of: tag, in: rest, from: rest.index(after: afterBracket)) else {
+                rest = rest.dropFirst()
+                continue
+            }
+            // Only whitespace between the name and the closing bracket.
+            var cursor = nameEnd
+            while cursor != rest.endIndex, rest[cursor].isWhitespace {
+                cursor = rest.index(after: cursor)
+            }
+            guard cursor != rest.endIndex, rest[cursor] == ">" else {
+                rest = rest.dropFirst()
+                continue
+            }
+            return rest.index(after: cursor)
+        }
+        return nil
     }
 
     static func replace(_ pattern: String, in text: String, with replacement: String) -> String {
@@ -352,20 +472,34 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// viewBox those numbers describe, so `max-width: 100%` scales the whole
     /// drawing into the card instead of showing its top-left corner.
     static func addViewBoxIfNeeded(in markup: String) -> String {
-        let pattern = "(?i)<svg\\b[^>]*>"
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-            let match = regex.firstMatch(in: markup, range: NSRange(markup.startIndex..., in: markup)),
-            let tagRange = Range(match.range, in: markup)
-        else { return markup }
-        let tag = String(markup[tagRange])
+        guard let (tagStart, tagEnd) = firstStartTag(of: "svg", in: markup) else { return markup }
+        let tag = String(markup[tagStart..<tagEnd])
         guard tag.range(of: "viewbox", options: .caseInsensitive) == nil else { return markup }
         guard let width = lengthAttribute("width", in: tag), let height = lengthAttribute("height", in: tag),
             width > 0, height > 0
         else { return markup }
         let inserted = " viewBox=\"0 0 \(Self.number(width)) \(Self.number(height))\""
         var result = markup
-        result.replaceSubrange(tagRange, with: "<svg" + inserted + String(tag.dropFirst(4)))
+        result.replaceSubrange(tagStart..<tagEnd, with: "<svg" + inserted + String(tag.dropFirst(4)))
         return result
+    }
+
+    /// The range of the first start tag of `tag`, its `<` and `>` included —
+    /// scanned directly for the reason `removeStartTags` is: a pattern's
+    /// `[^>]*` rescans the rest of the text from every `<svg` when no `>`
+    /// follows. Nil when there is no complete start tag.
+    static func firstStartTag(of tag: String, in text: String) -> (start: String.Index, end: String.Index)? {
+        var rest = Substring(text)
+        while let open = rest.firstIndex(of: "<") {
+            let candidate = rest[open...]
+            guard tagNameEnd(of: tag, in: candidate) != nil else {
+                rest = rest[rest.index(after: open)...]
+                continue
+            }
+            guard let close = candidate.firstIndex(of: ">") else { return nil }
+            return (open, rest.index(after: close))
+        }
+        return nil
     }
 
     /// A length attribute's value in points: `800`, `800px`, ` 800.5`. Nil when

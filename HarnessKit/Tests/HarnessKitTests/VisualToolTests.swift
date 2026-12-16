@@ -140,6 +140,33 @@ struct VisualArtifactTests {
         #expect(second.markup == "B|<div>one</div>")
     }
 
+    @Test func aWallOfUnclosedTagsDoesNotStallTheCleaning() throws {
+        // The cleaning patterns ran their `[^>]*` to the end of the text from
+        // every open tag they met when no `>` followed: at this size the
+        // scan held the main thread for seconds. The scans are direct now,
+        // and the wall goes through in a blink. Nothing in it is a complete
+        // tag: the text stays as it is, inert.
+        let wall = "</script>" + String(repeating: "<script", count: 8_569)
+        #expect(wall.count <= VisualArtifact.maximumCharacters)
+        let started = Date()
+        let artifact = try VisualArtifact(kind: .html, title: "", content: wall)
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(elapsed < 2.0, "Cleaning the wall took \(elapsed) seconds")
+        #expect(artifact.markup == wall)
+    }
+
+    @Test func aWallOfUnclosedSvgTagsDoesNotStallTheViewBoxScan() throws {
+        // The viewBox scan read the first `<svg` start tag by pattern too,
+        // and the same wall of open tags stalled it just as long.
+        let wall = String(repeating: "<svg", count: 15_000)
+        #expect(wall.count <= VisualArtifact.maximumCharacters)
+        let started = Date()
+        let artifact = try VisualArtifact(kind: .svg, title: "", content: wall)
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(elapsed < 2.0, "Cleaning the wall took \(elapsed) seconds")
+        #expect(artifact.markup == wall)
+    }
+
     // MARK: Review: handler spellings and ordinary text
 
     @Test func removesHandlersInEverySpelling() throws {
