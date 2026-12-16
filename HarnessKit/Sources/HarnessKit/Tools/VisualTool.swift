@@ -107,8 +107,10 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
             text = removePaired(tag, from: text)
             text = replace("(?i)<\(tag)\\b[^>]*/?>", in: text, with: " ")
         }
-        // A page that redirects itself.
-        text = replace(#"(?i)<meta[^>]*http-equiv\s*=\s*("|')?\s*refresh\s*\1[^>]*>"#, in: text, with: " ")
+        // Every meta element goes, quoted or not: a meta refresh sends the page
+        // elsewhere with no spelling a regex can list, and a visual needs no
+        // other meta element.
+        text = replace("(?i)<meta\\b[^>]*>", in: text, with: " ")
         // SVG: a foreignObject carries arbitrary HTML into the image.
         if kind == .svg { text = removePaired("foreignObject", from: text) }
         // Event handler attributes: onclick, onload, onerror, ... Removed inside

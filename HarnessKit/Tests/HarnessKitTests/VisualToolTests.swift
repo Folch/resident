@@ -144,6 +144,24 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains("one = 1"))
         #expect(artifact.markup.contains("</text>"))
     }
+
+    // MARK: Review: redirects and obfuscated schemes
+
+    @Test func removesMetaRefreshInEverySpelling() throws {
+        // Every meta element goes: the unquoted spelling of http-equiv=refresh
+        // is one a deny-list regex kept missing.
+        let quoted = try VisualArtifact(
+            kind: .html, title: "",
+            content: #"<div>Hi</div><meta http-equiv="refresh" content="0;url=https://evil.example">"#)
+        #expect(!quoted.markup.lowercased().contains("<meta"))
+        #expect(!quoted.markup.lowercased().contains("evil"))
+        #expect(quoted.markup.contains("Hi"))
+        let unquoted = try VisualArtifact(
+            kind: .html, title: "",
+            content: #"<div>Hi</div><meta http-equiv=refresh content=0;url=https://evil.example>"#)
+        #expect(!unquoted.markup.lowercased().contains("<meta"))
+        #expect(!unquoted.markup.lowercased().contains("evil"))
+    }
 }
 
 struct ShowVisualToolTests {
