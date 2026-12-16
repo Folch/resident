@@ -2,6 +2,18 @@ import HarnessKit
 import SwiftUI
 import WebKit
 
+/// The size a visual's page reports: the content's height, the width of the
+/// view showing it and the width of its content, in points.
+struct VisualSize {
+    var height: CGFloat = 0
+    var viewportWidth: CGFloat = 0
+    var contentWidth: CGFloat = 0
+
+    /// True when the content is wider than the view showing it: it is cut off
+    /// at the side, with no way to pan inline, so the full screen is offered.
+    var isWiderThanItsView: Bool { contentWidth > viewportWidth + 1 }
+}
+
 /// Renders an artifact's markup in a web view and reports how big its content
 /// is, so the chat can give it exactly the room it needs.
 ///
@@ -13,13 +25,13 @@ struct VisualWebView: UIViewRepresentable {
     let artifact: VisualArtifact
     /// True in the full-screen viewer, where the visual is scrolled and panned.
     var interactive: Bool = false
-    var onHeight: ((CGFloat) -> Void)?
+    var onSize: ((VisualSize) -> Void)?
 
-    func makeCoordinator() -> Coordinator { Coordinator(onHeight: onHeight) }
+    func makeCoordinator() -> Coordinator { Coordinator(onSize: onSize) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(context.coordinator, name: "residentVisualHeight")
+        configuration.userContentController.add(context.coordinator, name: "residentVisualSize")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
@@ -36,13 +48,13 @@ struct VisualWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var onHeight: ((CGFloat) -> Void)?
+        var onSize: ((VisualSize) -> Void)?
         /// The page's own load from its string arrives here as the first
         /// navigation. Everything after it comes from the markup — a link
         /// tapped, a meta refresh, a script moving `location` — and is refused.
         private var pageLoaded = false
 
-        init(onHeight: ((CGFloat) -> Void)?) { self.onHeight = onHeight }
+        init(onSize: ((VisualSize) -> Void)?) { self.onSize = onSize }
 
         /// Only the first load gets through: after it, no navigation of any
         /// kind, however the markup asked for it, takes the card elsewhere.
@@ -55,18 +67,23 @@ struct VisualWebView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
-            guard message.name == "residentVisualHeight", let height = message.body as? CGFloat else { return }
-            DispatchQueue.main.async { self.onHeight?(height) }
+            guard message.name == "residentVisualSize", let body = message.body as? [String: Any],
+                let height = body["h"] as? CGFloat, let viewport = body["vw"] as? CGFloat,
+                let content = body["sw"] as? CGFloat
+            else { return }
+            let size = VisualSize(height: height, viewportWidth: viewport, contentWidth: content)
+            DispatchQueue.main.async { self.onSize?(size) }
         }
     }
 }
 
-/// A drawn visual in the chat: the picture, not its markup. Tall visuals get a
-/// "Show more" button that opens them full screen.
+/// A drawn visual in the chat: the picture, not its markup. A visual that does
+/// not fit — too tall or wider than the card — gets a "Show more" button that
+/// opens it full screen, where it can be scrolled and panned.
 struct VisualCardView: View {
     let artifact: VisualArtifact
-    /// Height of the full content as measured inside the web view.
-    @State private var measuredHeight: CGFloat = 0
+    /// Size of the full content as measured inside the web view.
+    @State private var size = VisualSize()
     @State private var viewing = false
 
     /// How tall the inline card grows before it offers "Show more".
@@ -74,17 +91,17 @@ struct VisualCardView: View {
     private static let minimumHeight: CGFloat = 140
 
     private var height: CGFloat {
-        min(max(measuredHeight, Self.minimumHeight), Self.inlineCap)
+        min(max(size.height, Self.minimumHeight), Self.inlineCap)
     }
 
-    private var isClipped: Bool { measuredHeight > Self.inlineCap }
+    private var isClipped: Bool { size.height > Self.inlineCap || size.isWiderThanItsView }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider()
             VisualWebView(artifact: artifact) { measured in
-                measuredHeight = measured
+                size = measured
             }
             .frame(height: height)
             .padding(.vertical, 8)
@@ -126,8 +143,8 @@ struct VisualCardView: View {
     }
 }
 
-/// A visual on its own, filling the screen: it scrolls, and closes with Done or
-/// a downward swipe.
+/// A visual on its own, filling the screen: it scrolls and pans (a wide visual
+/// pans sideways inside the web view), and closes with Done or a downward swipe.
 struct VisualFullScreenView: View {
     let artifact: VisualArtifact
     @Environment(\.dismiss) private var dismiss
@@ -136,8 +153,8 @@ struct VisualFullScreenView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VisualWebView(artifact: artifact, interactive: true) { measured in
-                    height = max(measured, 1)
+                VisualWebView(artifact: artifact, interactive: true) { size in
+                    height = max(size.height, 1)
                 }
                 .frame(height: height == 0 ? nil : height)
                 .padding(.vertical, 8)

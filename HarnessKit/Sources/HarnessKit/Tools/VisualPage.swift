@@ -12,11 +12,13 @@ import Foundation
 /// - `img-src data:`: images embedded in the markup; not remote ones, which is
 ///   how a drawing could otherwise send what the conversation holds out of the
 ///   phone with no tap.
-/// - `script-src` by nonce: only the page's own reporting script, with a fresh
-///   nonce per page, so `<script>` or `onclick` the markup brings never runs.
+/// - `script-src` by nonce: only the page's own size-reporting script, with a
+///   fresh nonce per page, so `<script>` or `onclick` the markup brings never
+///   runs.
 ///
-/// The view adds the rest: it cancels the navigations the markup could ask
-/// for, so no link or meta refresh can send the card to another page either.
+/// The view adds the rest: it cancels every navigation after the page loads
+/// from its string, so no link, meta refresh or script can send the card to
+/// another page either.
 ///
 /// The markup arrives already cleaned by `VisualArtifact`; the policy is the
 /// layer that makes cleaning a defence in depth rather than the only wall.
@@ -42,13 +44,29 @@ public enum VisualPage {
             </head><body>\(artifact.markup)
             <script nonce="\(nonce)">
             (function () {
+              var last = "";
               function report() {
-                var h = Math.max(document.body ? document.body.scrollHeight : 0,
-                                 document.documentElement ? document.documentElement.scrollHeight : 0);
-                window.webkit.messageHandlers.residentVisualHeight.postMessage(Math.ceil(h));
+                var b = document.body, d = document.documentElement;
+                var size = {
+                  h: Math.max(b ? b.scrollHeight : 0, d ? d.scrollHeight : 0),
+                  vw: d ? d.clientWidth : 0,
+                  sw: Math.max(b ? b.scrollWidth : 0, d ? d.scrollWidth : 0)
+                };
+                var key = size.h + ":" + size.vw + ":" + size.sw;
+                if (key === last) { return; }
+                last = key;
+                window.webkit.messageHandlers.residentVisualSize.postMessage(size);
               }
               window.addEventListener("load", report);
+              // The card can change size after the first report: the phone turns,
+              // fonts settle, the content reflows. Report again on every change.
+              window.addEventListener("resize", report);
               setTimeout(report, 300);
+              if (window.ResizeObserver) {
+                var observer = new ResizeObserver(function () { report(); });
+                if (document.documentElement) { observer.observe(document.documentElement); }
+                if (document.body) { observer.observe(document.body); }
+              }
             })();
             </script>
             </body></html>

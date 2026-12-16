@@ -31,6 +31,17 @@ struct VisualPageTests {
         #expect(VisualPage.html(for: Self.artifact, nonce: "n").contains("<div>Hi</div>"))
     }
 
+    @Test func pageReportsSizeAndWatchesForChanges() {
+        // The height alone went stale when the card was resized or the phone
+        // turned; the page now reports width too and re-reports on change.
+        let page = VisualPage.html(for: Self.artifact, nonce: "n")
+        #expect(page.contains("residentVisualSize"))
+        #expect(page.contains("scrollWidth"))
+        #expect(page.contains("clientWidth"))
+        #expect(page.contains("ResizeObserver"))
+        #expect(page.contains(#"addEventListener("resize""#))
+    }
+
     @Test func anSvgGetsThePageThatScalesIt() {
         let svg = try! VisualArtifact(kind: .svg, title: "", content: "<svg viewBox=\"0 0 10 10\"></svg>")
         let page = VisualPage.html(for: svg, nonce: "n")
