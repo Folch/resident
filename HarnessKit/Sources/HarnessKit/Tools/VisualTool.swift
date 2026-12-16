@@ -57,6 +57,11 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// Longest markup accepted, counted before cleaning.
     public static let maximumCharacters = 60_000
 
+    /// Longest title kept: it rides in the cache key, the card's header and
+    /// the result the model reads back, and a reply can write one as long as
+    /// a book.
+    public static let maximumTitleCharacters = 120
+
     /// Cleaned artifacts by what went in. The chat re-renders a message with
     /// every batch of tokens that arrives, and re-cleaning the same markup on
     /// the main thread each time is the warmest path there is: the answer is
@@ -76,6 +81,11 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// Makes an artifact from what the model wrote. Throws `Failure` when the
     /// content cannot be shown.
     public init(kind: Kind, title: String, content: String) throws {
+        // The title is bounded the way the content is: it is kept, keyed and
+        // shown in the card's header and the result the model reads, and a
+        // reply can write one as long as a book. Trimmed before the cut so
+        // the cut falls after the whitespace, not before the words.
+        let title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumTitleCharacters))
         // The title's length prefixes it so the key is one-to-one with the
         // input: a title holding the separator could otherwise land on the
         // key of another input, and the cache would hand back the wrong
@@ -96,9 +106,8 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         case .html:
             guard cleaned.range(of: #"<[a-zA-Z]"#, options: .regularExpression) != nil else { throw Failure.notMarkup }
         }
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let artifact = Self.init(
-            kind: kind, title: name.isEmpty ? (kind == .svg ? "Image" : "Visual") : name, markup: cleaned)
+            kind: kind, title: title.isEmpty ? (kind == .svg ? "Image" : "Visual") : title, markup: cleaned)
         // The cost counts what the cache holds: the key (kind, title and the
         // content) and the cleaned markup the artifact keeps, so the bound is
         // closer to the memory used than the content alone was.
@@ -629,8 +638,9 @@ public struct ShowVisualTool: Tool {
     }
 
     public func summary(for arguments: JSONValue) -> String {
-        let title = arguments["title"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
-        return title.isEmpty ? "Drew a visual" : "Drew “\(title)”"
+        let title = arguments["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let bounded = String(title.prefix(VisualArtifact.maximumTitleCharacters))
+        return bounded.isEmpty ? "Drew a visual" : "Drew “\(bounded)”"
     }
 
     public func call(_ arguments: JSONValue) async -> ToolResult {

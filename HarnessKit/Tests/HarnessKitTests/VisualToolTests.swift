@@ -50,6 +50,25 @@ struct VisualArtifactTests {
         #expect(try VisualArtifact(kind: .html, title: "", content: "<p>x</p>").title == "Visual")
     }
 
+    @Test func keepsATitleWithinItsBound() throws {
+        // The title rides in the cache key, the card's header and the result
+        // the model reads back, and a reply can write one as long as a book:
+        // it is trimmed and cut to the bound now, so none of those grows
+        // with it.
+        let long = String(repeating: "x", count: 5_000)
+        let artifact = try VisualArtifact(kind: .svg, title: long, content: Self.square)
+        #expect(artifact.title.count == VisualArtifact.maximumTitleCharacters)
+        // Trimmed before the cut, so whitespace ahead of the words does not
+        // push the words past the bound.
+        let padded = String(repeating: "\n", count: 5_000) + "Chart"
+        let named = try VisualArtifact(kind: .html, title: padded, content: "<div>x</div>")
+        #expect(named.title == "Chart")
+        // The chat line reads the title straight from the arguments: cut
+        // there too.
+        let summary = ShowVisualTool().summary(for: ["title": .string(long)])
+        #expect(summary == "Drew “" + String(repeating: "x", count: VisualArtifact.maximumTitleCharacters) + "”")
+    }
+
     @Test func unwrapsMarkdownFences() throws {
         let fenced = "```svg\n" + Self.square + "\n```"
         let artifact = try VisualArtifact(kind: .svg, title: "", content: fenced)
