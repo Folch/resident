@@ -113,6 +113,37 @@ struct VisualArtifactTests {
         let named = try VisualArtifact.artifact(from: ["content": .string("<p>x</p>"), "kind": .string("PLAN")])
         #expect(named.kind == .html)
     }
+
+    // MARK: Review: handler spellings and ordinary text
+
+    @Test func removesHandlersInEverySpelling() throws {
+        // A slash or nothing between two attributes is still a separator to an
+        // HTML parser, and a handler written that way runs like any other.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "",
+            content: #"<img src="x"onerror=alert(1)><svg/onload=alert(2)><div onclick="a">Hi</div>"#)
+        let markup = artifact.markup.lowercased()
+        #expect(!markup.contains("onerror"))
+        #expect(!markup.contains("onload"))
+        #expect(!markup.contains("onclick"))
+        #expect(artifact.markup.contains("Hi"))
+    }
+
+    @Test func keepsOrdinaryTextThatHasEqualsSigns() throws {
+        // The old handler regex ate any "on… =" outside tags too, cutting the
+        // text and its closing tag away.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: "<p>Set once = 3 and online = yes</p>")
+        #expect(artifact.markup.contains("Set once = 3 and online = yes"))
+    }
+
+    @Test func keepsSvgLabelsThatHaveEqualsSigns() throws {
+        let artifact = try VisualArtifact(
+            kind: .svg, title: "",
+            content: #"<svg viewBox="0 0 10 10"><text x="1" y="5">one = 1</text></svg>"#)
+        #expect(artifact.markup.contains("one = 1"))
+        #expect(artifact.markup.contains("</text>"))
+    }
 }
 
 struct ShowVisualToolTests {

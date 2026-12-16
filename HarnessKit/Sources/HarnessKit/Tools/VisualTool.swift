@@ -111,8 +111,10 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         text = replace(#"(?i)<meta[^>]*http-equiv\s*=\s*("|')?\s*refresh\s*\1[^>]*>"#, in: text, with: " ")
         // SVG: a foreignObject carries arbitrary HTML into the image.
         if kind == .svg { text = removePaired("foreignObject", from: text) }
-        // Event handler attributes: onclick, onload, onerror, ...
-        text = replace(#"(?i)\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s">]+)"#, in: text, with: " ")
+        // Event handler attributes: onclick, onload, onerror, ... Removed inside
+        // start tags only, so an equals sign in ordinary text or in an SVG label
+        // is left alone.
+        text = removeHandlers(in: text)
         // URLs that run code or load a page of their own. A quoted value first,
         // then the unquoted one. The first letter of the scheme may be written
         // as an entity (`&#106;avascript:`), so both spellings are matched;
@@ -133,6 +135,42 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
         return regex.stringByReplacingMatches(
             in: text, range: NSRange(text.startIndex..., in: text), withTemplate: replacement)
+    }
+
+    /// The handlers among a tag's attributes, in any spelling: separated by a
+    /// space (`onclick=`), by a slash (`<svg/onload=`) or by nothing at all
+    /// (`src="x"onerror=`). The separator before the name is consumed with it;
+    /// the value is quoted, and an unquoted value stops before the characters
+    /// that could belong to the tag rather than to the value.
+    static let handlerPattern = #"(?i)(?:^|[\s/"'])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=]+)"#
+
+    /// Removes event handler attributes from the start tags in `markup`. Only
+    /// start tags are touched: `Set once = 3` in a paragraph, or `one = 1` in an
+    /// SVG label, is text and stays.
+    static func removeHandlers(in markup: String) -> String {
+        let tagPattern = "<[a-zA-Z][^>]*>"
+        guard let tagRegex = try? NSRegularExpression(pattern: tagPattern) else { return markup }
+        var result = markup
+        var searchFrom = 0
+        while searchFrom <= (result as NSString).length {
+            let scope = NSRange(location: searchFrom, length: (result as NSString).length - searchFrom)
+            guard searchFrom < (result as NSString).length,
+                let tag = tagRegex.firstMatch(in: result, range: scope)
+            else { break }
+            let whole = (result as NSString).substring(with: tag.range)
+            // Everything between the tag name and the closing `>` is attribute
+            // country: handlers go, the rest of the tag is kept as it is.
+            var head = String(whole.dropFirst())  // past "<"
+            if let end = head.lastIndex(of: ">") {
+                let attributes = head[..<end]
+                let cleaned = replace(handlerPattern, in: String(attributes), with: " ")
+                head.replaceSubrange(attributes.startIndex..<end, with: cleaned)
+            }
+            let cleanedTag = "<" + head
+            result = (result as NSString).replacingCharacters(in: tag.range, with: cleanedTag)
+            searchFrom = tag.range.location + (cleanedTag as NSString).length
+        }
+        return result
     }
 }
 
