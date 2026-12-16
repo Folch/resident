@@ -114,6 +114,18 @@ struct VisualArtifactTests {
         #expect(named.kind == .html)
     }
 
+    @Test func theSameInputCleansToTheSameArtifact() throws {
+        // The chat re-renders with every batch of tokens and the cleaning is
+        // kept per input: the same call cleans to the same artifact, and the
+        // title is part of the key, not forgotten by it.
+        let first = try VisualArtifact(kind: .html, title: "Card", content: "<div>Hi</div><script>x</script>")
+        let again = try VisualArtifact(kind: .html, title: "Card", content: "<div>Hi</div><script>x</script>")
+        #expect(first == again)
+        let titled = try VisualArtifact(kind: .html, title: "Other", content: "<div>Hi</div><script>x</script>")
+        #expect(titled.title == "Other")
+        #expect(titled.markup == first.markup)
+    }
+
     // MARK: Review: handler spellings and ordinary text
 
     @Test func removesHandlersInEverySpelling() throws {

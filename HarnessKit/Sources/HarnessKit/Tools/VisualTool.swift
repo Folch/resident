@@ -57,9 +57,30 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// Longest markup accepted, counted before cleaning.
     public static let maximumCharacters = 60_000
 
+    /// Cleaned artifacts by what went in. The chat re-renders a message with
+    /// every batch of tokens that arrives, and re-cleaning the same markup on
+    /// the main thread each time is the warmest path there is: the answer is
+    /// kept here instead, bounded by total cost.
+    private static let cleaned: NSCache<NSString, KeptArtifact> = {
+        let cache = NSCache<NSString, KeptArtifact>()
+        cache.totalCostLimit = 8 * 1_024 * 1_024
+        return cache
+    }()
+
+    /// The box the cache holds: it keeps classes, the artifact is a value.
+    private final class KeptArtifact {
+        let artifact: VisualArtifact
+        init(_ artifact: VisualArtifact) { self.artifact = artifact }
+    }
+
     /// Makes an artifact from what the model wrote. Throws `Failure` when the
     /// content cannot be shown.
     public init(kind: Kind, title: String, content: String) throws {
+        let key = "\(kind)|\(title)|\(content)" as NSString
+        if let kept = Self.cleaned.object(forKey: key) {
+            self = kept.artifact
+            return
+        }
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw Failure.empty }
         guard trimmed.count <= Self.maximumCharacters else { throw Failure.tooLong(trimmed.count) }
@@ -71,7 +92,10 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
             guard cleaned.range(of: #"<[a-zA-Z]"#, options: .regularExpression) != nil else { throw Failure.notMarkup }
         }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.init(kind: kind, title: name.isEmpty ? (kind == .svg ? "Image" : "Visual") : name, markup: cleaned)
+        let artifact = Self.init(
+            kind: kind, title: name.isEmpty ? (kind == .svg ? "Image" : "Visual") : name, markup: cleaned)
+        Self.cleaned.setObject(KeptArtifact(artifact), forKey: key, cost: content.utf16.count)
+        self = artifact
     }
 
     /// Makes an artifact from a `show_visual` call's arguments, working out the
