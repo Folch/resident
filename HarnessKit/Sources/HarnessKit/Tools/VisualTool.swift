@@ -348,9 +348,15 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         return cursor
     }
 
+    /// The whitespace HTML allows between a closing tag's name and its
+    /// bracket: tab, LF, FF, CR, space. Wider sets (NBSP, the line and
+    /// paragraph separators) do not close a tag in the browser: the name
+    /// grows the character instead.
+    static let closingTagSpaces = CharacterSet(charactersIn: " \t\n\r\u{000C}")
+
     /// The index just past the first closing tag of `tag` at or after `from`:
-    /// `</tag`, in any case, then only whitespace, then `>`, the way
-    /// `</tag\s*>` reads it. Nil when no closing tag follows.
+    /// `</tag`, in any case, then only the whitespace HTML allows, then `>`.
+    /// Nil when no closing tag follows.
     static func endOfPairedTag(_ tag: String, in text: Substring, from start: String.Index) -> String.Index? {
         var rest = text[start...]
         while let open = rest.firstIndex(of: "<") {
@@ -363,9 +369,15 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
                 rest = rest.dropFirst()
                 continue
             }
-            // Only whitespace between the name and the closing bracket.
+            // Only the whitespace HTML allows between the name and the
+            // closing bracket: tab, LF, FF, CR or space. `isWhitespace` is
+            // wider (NBSP, the line and paragraph separators), and a closing
+            // tag written with one of those does not close in the browser:
+            // the name grows the character, the element stays open, and it
+            // swallows the rest of the page.
             var cursor = nameEnd
-            while cursor != rest.endIndex, rest[cursor].isWhitespace {
+            while cursor != rest.endIndex,
+                let scalar = rest[cursor].unicodeScalars.first, closingTagSpaces.contains(scalar) {
                 cursor = rest.index(after: cursor)
             }
             guard cursor != rest.endIndex, rest[cursor] == ">" else {

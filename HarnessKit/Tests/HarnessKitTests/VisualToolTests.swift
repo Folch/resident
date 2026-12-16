@@ -191,6 +191,22 @@ struct VisualArtifactTests {
         #expect(hidden.markup.contains("Hi"))
     }
 
+    @Test func aClosingTagTheParserWouldNotAcceptDoesNotCloseThePair() throws {
+        // The character between a closing tag's name and its bracket is not
+        // whitespace to the parser: HTML ends a closing tag with tab, LF, FF,
+        // CR or space, and a NBSP written there grows the tag's name instead.
+        // A pair "closed" with one of them stays open in the browser and
+        // swallows the rest of the page, the wrapper's measuring script
+        // included, so the tidy has to read the same narrow set.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "",
+            content: "<div>Hi</div><textarea>a</textarea\u{00A0}><script>steal()</script>")
+        #expect(!artifact.markup.lowercased().contains("<textarea"),
+                "a closing tag the parser would not accept kept the pair open: \(artifact.markup)")
+        #expect(!artifact.markup.lowercased().contains("script"))
+        #expect(artifact.markup.contains("Hi"))
+    }
+
     @Test func anUnterminatedStartTagCannotFuseWithTheWrappersScript() throws {
         // The payload's `<script` never closes: left in the page it swallows
         // the wrapper's own measuring `<script nonce=…>` as its attributes and
