@@ -126,6 +126,20 @@ struct VisualArtifactTests {
         #expect(titled.markup == first.markup)
     }
 
+    @Test func theCacheKeyTellsTitlesAndContentsApart() throws {
+        // The key joined kind, title and content, and a title holding the
+        // separator landed on another input's key: "A|B" with "<div>one</div>"
+        // and "A" with "B|<div>one</div>" spelled the same key, so the second
+        // call was handed the first's artifact. The title's length now prefixes
+        // it, so the two inputs stay distinct.
+        let first = try VisualArtifact(kind: .html, title: "A|B", content: "<div>one</div>")
+        let second = try VisualArtifact(kind: .html, title: "A", content: "B|<div>one</div>")
+        #expect(first.title == "A|B")
+        #expect(second.title == "A")
+        #expect(first.markup == "<div>one</div>")
+        #expect(second.markup == "B|<div>one</div>")
+    }
+
     // MARK: Review: handler spellings and ordinary text
 
     @Test func removesHandlersInEverySpelling() throws {

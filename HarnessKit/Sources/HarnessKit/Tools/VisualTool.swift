@@ -76,7 +76,12 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// Makes an artifact from what the model wrote. Throws `Failure` when the
     /// content cannot be shown.
     public init(kind: Kind, title: String, content: String) throws {
-        let key = "\(kind)|\(title)|\(content)" as NSString
+        // The title's length prefixes it so the key is one-to-one with the
+        // input: a title holding the separator could otherwise land on the
+        // key of another input, and the cache would hand back the wrong
+        // artifact. kind carries no separator, and the length pins where the
+        // title ends however many separators it holds.
+        let key = "\(kind)|\(title.utf16.count)|\(title)|\(content)" as NSString
         if let kept = Self.cleaned.object(forKey: key) {
             self = kept.artifact
             return
@@ -94,7 +99,10 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let artifact = Self.init(
             kind: kind, title: name.isEmpty ? (kind == .svg ? "Image" : "Visual") : name, markup: cleaned)
-        Self.cleaned.setObject(KeptArtifact(artifact), forKey: key, cost: content.utf16.count)
+        // The cost counts what the cache holds: the key (kind, title and the
+        // content) and the cleaned markup the artifact keeps, so the bound is
+        // closer to the memory used than the content alone was.
+        Self.cleaned.setObject(KeptArtifact(artifact), forKey: key, cost: key.length + content.utf16.count)
         self = artifact
     }
 
