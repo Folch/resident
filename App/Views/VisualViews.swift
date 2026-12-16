@@ -37,14 +37,20 @@ struct VisualWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var onHeight: ((CGFloat) -> Void)?
+        /// The page's own load from its string arrives here as the first
+        /// navigation. Everything after it comes from the markup — a link
+        /// tapped, a meta refresh, a script moving `location` — and is refused.
+        private var pageLoaded = false
 
         init(onHeight: ((CGFloat) -> Void)?) { self.onHeight = onHeight }
 
-        /// Nothing inside a visual navigates anywhere: the page was loaded from
-        /// a string, so every navigation request is a link or a submit. Cancel.
+        /// Only the first load gets through: after it, no navigation of any
+        /// kind, however the markup asked for it, takes the card elsewhere.
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(navigationAction.navigationType == .other ? .allow : .cancel)
+            guard !pageLoaded else { decisionHandler(.cancel); return }
+            pageLoaded = true
+            decisionHandler(.allow)
         }
 
         func userContentController(_ userContentController: WKUserContentController,

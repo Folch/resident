@@ -30,8 +30,10 @@ being built, and the two packages keep that name (`HarnessKit`, `HarnessMLX`).
   long page costs a few hundred tokens), JavaScript (JavaScriptCore, no network
   or files, 5 second limit), memory (one small text file the user can edit),
   visuals (`VisualTool.swift`: the model draws a chart, diagram or plan as SVG
-  or HTML; the markup is sanitized — no scripts, handlers or off-page loads —
-  and the app renders it in the chat, so the drawing is seen, not described).
+  or HTML; the markup is cleaned, the page it is shown in carries a
+  Content-Security-Policy that runs no script but its own size report and loads
+  nothing from anywhere, and the view cancels every navigation past the load,
+  so the drawing is seen, not described, and nothing about it leaves the phone)
 - **On-device provider** (`MLXEngine.swift`): keeps one `ChatSession` and feeds
   it only messages it has not seen, so each agent step processes new tokens
   rather than the whole transcript. Thinking is switched through the model's
