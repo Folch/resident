@@ -136,7 +136,10 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     }
 
     static func removePaired(_ tag: String, from html: String) -> String {
-        replace("(?is)<\(tag)\\b[^>]*>.*?</\(tag)\\s*>", in: html, with: " ")
+        // Without a closing tag anywhere the scan has nothing to pair with,
+        // and it walks the whole text from every opening it finds: skip it.
+        guard html.range(of: "</\(tag)", options: .caseInsensitive) != nil else { return html }
+        return replace("(?is)<\(tag)\\b[^>]*>.*?</\(tag)\\s*>", in: html, with: " ")
     }
 
     static func replace(_ pattern: String, in text: String, with replacement: String) -> String {

@@ -168,6 +168,17 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains("Hi"))
     }
 
+    @Test func stillRemovesPairedElementsWhenTheyAreThere() throws {
+        // The scan that removes paired elements is skipped when no closing tag
+        // exists; when they exist, removal works as before.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "",
+            content: "<div>Hi</div><script>alert(1)</script><iframe src=\"x\"></iframe>")
+        #expect(!artifact.markup.lowercased().contains("script"))
+        #expect(!artifact.markup.lowercased().contains("iframe"))
+        #expect(artifact.markup.contains("Hi"))
+    }
+
     // MARK: Review: redirects and obfuscated schemes
 
     @Test func removesMetaRefreshInEverySpelling() throws {
