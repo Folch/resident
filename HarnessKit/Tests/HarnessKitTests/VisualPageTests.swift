@@ -31,6 +31,22 @@ struct VisualPageTests {
         #expect(VisualPage.html(for: Self.artifact, nonce: "n").contains("<div>Hi</div>"))
     }
 
+    @Test func aNonceOutsideTheCharsetCannotWriteThePolicy() {
+        // The nonce goes into the policy and into an attribute: the quotes,
+        // spaces and semicolons that could close either are gone, and what
+        // remains is an inert nonce.
+        let page = VisualPage.html(for: Self.artifact, nonce: "abc\"; script-src *")
+        #expect(!page.contains("script-src *"))
+        #expect(page.contains("Content-Security-Policy"))
+    }
+
+    @Test func anEmptyNonceBecomesAFreshOne() {
+        // A policy naming an empty nonce would be no policy at all.
+        let page = VisualPage.html(for: Self.artifact, nonce: ";;;")
+        #expect(!page.contains("script-src 'nonce-';"))
+        #expect(page.contains("script-src 'nonce-"))
+    }
+
     @Test func pageReportsSizeAndWatchesForChanges() {
         // The height alone went stale when the card was resized or the phone
         // turned; the page now reports width too and re-reports on change.

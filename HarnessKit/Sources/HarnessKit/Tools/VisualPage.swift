@@ -27,6 +27,13 @@ public enum VisualPage {
     /// (`UUID().uuidString` will do); the reporting script is the only script
     /// the policy lets carry it.
     public static func html(for artifact: VisualArtifact, nonce: String) -> String {
+        // The nonce is written into the policy and into an attribute of the
+        // page: anything outside the base64 alphabet could close the attribute
+        // or write directives of its own. Only letters and digits pass, and a
+        // nonce that filters to nothing becomes a fresh random one, as an
+        // empty nonce in the policy would be no policy at all.
+        let filtered = String(nonce.filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
+        let nonce = filtered.isEmpty ? UUID().uuidString : filtered
         let fitting: String
         switch artifact.kind {
         case .svg: fitting = "svg{display:block;max-width:100%;height:auto;}"
