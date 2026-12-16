@@ -280,6 +280,24 @@ struct ShowVisualToolTests {
         // The plain chat has no tools at all and stays that way.
         #expect(HarnessPreset.chat.tools.isEmpty)
     }
+
+    // MARK: Review: calls cut off by the reply limit
+
+    @Test func anEmptyCallSuggestsDrawingSmaller() async {
+        // A server model whose arguments were cut off mid-call parses to an
+        // empty object, so the message has to point at the truncation, not at
+        // markup to fix.
+        let result = await ShowVisualTool().call(["title": .string("Chart")])
+        #expect(result.isError)
+        #expect(result.text.lowercased().contains("cut off"))
+        #expect(result.text.lowercased().contains("smaller"))
+    }
+
+    @Test func theDescriptionWarnsAboutDrawingSize() {
+        // The character limit is far above what a reply's tokens carry, so the
+        // description names the limit that actually bites.
+        #expect(ShowVisualTool().spec.description.contains("token limit"))
+    }
 }
 
 struct PresetVisualMigrationTests {

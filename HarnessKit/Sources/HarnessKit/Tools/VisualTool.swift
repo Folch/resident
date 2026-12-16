@@ -41,7 +41,12 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
 
         public var description: String {
             switch self {
-            case .empty: return "There is no markup to show."
+            case .empty:
+                return """
+                    No markup arrived: `content` is missing or empty, which is how a call cut off \
+                    by the reply's token limit looks. Draw a smaller, simpler visual and send \
+                    the whole markup.
+                    """
             case .tooLong(let count): return "That is \(count) characters of markup, over the \(VisualArtifact.maximumCharacters) allowed."
             case .notAnSVG: return "The content is not an SVG: it has no <svg ...> element."
             case .notMarkup: return "The content is not markup: it has no tags such as <div> or <circle>."
@@ -300,7 +305,7 @@ public struct ShowVisualTool: Tool {
         ToolSpec(
             name: BuiltInTool.visual.rawValue,
             description:
-                "Show the user a visual you draw: a chart, diagram, floor plan, mockup or image as SVG or HTML, rendered in the chat for them to see. Put the complete markup in `content`. They see it as soon as you call this, so do not repeat the markup in your reply.",
+                "Show the user a visual you draw: a chart, diagram, floor plan, mockup or image as SVG or HTML, rendered in the chat for them to see. Put the complete markup in `content`. Keep the drawing compact: a reply's token limit cuts off markup that runs long, and a cut-off call shows nothing, so prefer simple shapes and short text over dense markup. They see it as soon as you call this, so do not repeat the markup in your reply.",
             parameters: [
                 "type": "object",
                 "properties": [
@@ -310,7 +315,7 @@ public struct ShowVisualTool: Tool {
                         "description": "svg for images, diagrams and plans; html for a rich page. Guessed from the content when left out.",
                     ],
                     "title": ["type": "string", "description": "Short name for the visual, e.g. \"Floor plan\""],
-                    "content": ["type": "string", "description": "The complete SVG or HTML markup"],
+                    "content": ["type": "string", "description": "The complete SVG or HTML markup, in one call"],
                 ],
                 "required": ["content"],
             ])
