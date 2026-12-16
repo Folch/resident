@@ -58,7 +58,10 @@ public enum MarkdownBlock: Equatable, Sendable {
         var index = 0
         while index < lines.count {
             let line = lines[index]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // A carriage return travels with the line when the text was
+            // written with CRLF: it must not ride into the fence's language
+            // ("svg\r" is not "svg") or leave a table row or rule unmatched.
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if trimmed.hasPrefix("```") {
                 flush()

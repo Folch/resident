@@ -31,6 +31,18 @@ struct MarkdownBlockTests {
         #expect(block?.code.contains("**") == false)
     }
 
+    @Test func aCarriageReturnDoesNotHideTheLanguage() {
+        // A reply written with CRLF carries the carriage return onto the fence
+        // line: "svg\r" is not "svg", and the visual would render as plain code
+        // instead of a card. The table and rule below ride on the same trim.
+        let block = Self.codeBlock(in: "```svg\r\n<svg/>\r\n```")
+        #expect(block?.language == "svg")
+        #expect(block?.closed == true)
+        let blocks = MarkdownBlock.parse("| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n---\r\n")
+        #expect(blocks.contains { if case .table = $0 { return true }; return false })
+        #expect(blocks.contains { if case .rule = $0 { return true }; return false })
+    }
+
     @Test func tidyingDoesNotInventAFence() {
         // The br stands for a line break, but the text right after it opens a
         // fence: breaking there would make the parse read a fence the tidying
