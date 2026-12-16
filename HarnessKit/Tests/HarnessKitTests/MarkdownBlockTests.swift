@@ -87,6 +87,30 @@ struct MarkdownBlockTests {
         }
     }
 
+    @Test func aNonAsciiSuffixAfterATidiedTagDoesNotTrapTheParse() {
+        // Tidying replaced a tag and then kept searching from an index into
+        // the string before the replacement: with a non-ASCII character right
+        // after the tag the runtime trapped on the next search, and a trap
+        // cannot be caught. The model's text is not trusted, so a payload can
+        // arrive by prompt injection, and a saved message would crash the chat
+        // on every render. The text after the tag must survive the tidy too.
+        let cases: [(payload: String, survivor: String)] = [
+            ("x</details>\u{200B}ALERt(123", "ALERt(123"),
+            ("x<details>\u{200B}ALERt(123", "ALERt(123"),
+            ("- item one\n- <details>\u{200B}nested</details>\n- item three", "item three"),
+            ("a</summary>\u{200B}b<br>\u{200B}c", "b"),
+        ]
+        for (payload, survivor) in cases {
+            let blocks = MarkdownBlock.parse(payload)
+            let text = blocks.map { String(describing: $0) }.joined(separator: "\n")
+            #expect(text.contains(survivor), "\(payload) lost its text: \(text)")
+            #expect(!text.contains("<details"), "\(payload) kept a tag: \(text)")
+            #expect(!text.contains("</details>"), "\(payload) kept a tag: \(text)")
+            #expect(!text.contains("</summary>"), "\(payload) kept a tag: \(text)")
+            #expect(!text.contains("<br"), "\(payload) kept a tag: \(text)")
+        }
+    }
+
     @Test func stillTidiesHtmlOutsideFences() {
         let blocks = MarkdownBlock.parse("Use <br> here\n<details><summary>More</summary>inner</details>")
         let text = blocks.map { String(describing: $0) }.joined(separator: "\n")

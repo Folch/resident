@@ -161,19 +161,28 @@ public enum MarkdownBlock: Equatable, Sendable {
     /// whitespace, so even at the line's start the trimmed line stops before
     /// the fence; the space keeps the text apart mid-line.
     ///
-    /// The search moves forward only, one pass for the whole line: what stands
-    /// in for a tag never holds the tag itself, so nothing behind the cursor
-    /// is missed. The parse re-runs with every batch of tokens, and a line of
-    /// many tags must not cost a pass per tag.
+    /// The line is built forward in one pass: what stands in for a tag never
+    /// holds the tag itself, so nothing behind the cursor is missed, and a
+    /// line of many tags costs one pass, not one per tag. Building forward is
+    /// also the safe order: replacing into the text as the search goes leaves
+    /// every index taken before the replacement pointing into the old string,
+    /// and a search started from one of them trapped — the parse renders every
+    /// assistant message, and the model's text is not trusted.
     private static func replacingFenceSafe(tag: String, in text: String, with replacement: String) -> String {
         guard text.contains(tag) else { return text }
-        var result = text
-        var searchStart = result.startIndex
-        while searchStart != result.endIndex, let found = result[searchStart...].range(of: tag) {
-            let lineBreak = opensFence(result[found.upperBound...]) ? " \u{2060}" : "\n"
-            let inserted = replacement + lineBreak
-            result.replaceSubrange(found, with: inserted)
-            searchStart = result.index(found.lowerBound, offsetBy: inserted.count)
+        var result = ""
+        result.reserveCapacity(text.count)
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            guard let found = text[cursor...].range(of: tag) else {
+                result += text[cursor...]
+                break
+            }
+            let lineBreak = opensFence(text[found.upperBound...]) ? " \u{2060}" : "\n"
+            result += text[cursor..<found.lowerBound]
+            result += replacement
+            result += lineBreak
+            cursor = found.upperBound
         }
         return result
     }
@@ -182,17 +191,39 @@ public enum MarkdownBlock: Equatable, Sendable {
     /// line trim into a fence: when only whitespace comes before the tag and
     /// the text after it opens one, a space and a word joiner stand in, for
     /// the reason `replacingFenceSafe` gives. `<details>` carries no line
-    /// break, so unlike that one it only guards the line's own start. The
-    /// search moves forward only, for the reason `replacingFenceSafe` gives.
+    /// break, so unlike that one it only guards the line's own start.
+    ///
+    /// Built forward in one pass, for the reason `replacingFenceSafe` gives.
+    /// Whether only whitespace comes before the tag is tracked as the line is
+    /// built, what stands in for earlier tags included: reading it back off
+    /// the built line per tag would rescan the whitespace before it. The
+    /// whitespace set is the one `opensFence` trims with.
     private static func removingTagWithoutInventingAFence(tag: String, in text: String) -> String {
         guard text.contains(tag) else { return text }
-        var result = text
-        var searchStart = result.startIndex
-        while searchStart != result.endIndex, let found = result[searchStart...].range(of: tag) {
-            let standsIn = opensFence(result[found.upperBound...]) && onlyWhitespaceBefore(result, found.lowerBound)
-            let inserted = standsIn ? " \u{2060}" : ""
-            result.replaceSubrange(found, with: inserted)
-            searchStart = result.index(found.lowerBound, offsetBy: inserted.count)
+        let spaces = CharacterSet.whitespaces
+        var result = ""
+        result.reserveCapacity(text.count)
+        var cursor = text.startIndex
+        var allWhitespace = true
+        while cursor < text.endIndex {
+            guard let found = text[cursor...].range(of: tag) else {
+                result += text[cursor...]
+                break
+            }
+            let before = text[cursor..<found.lowerBound]
+            let beforeIsWhitespace = allWhitespace && before.allSatisfy { character in
+                guard let scalar = character.unicodeScalars.first else { return false }
+                return spaces.contains(scalar)
+            }
+            let standsIn = opensFence(text[found.upperBound...]) && beforeIsWhitespace
+            result += before
+            if standsIn {
+                result += " \u{2060}"
+                allWhitespace = false
+            } else {
+                allWhitespace = beforeIsWhitespace
+            }
+            cursor = found.upperBound
         }
         return result
     }
@@ -210,19 +241,6 @@ public enum MarkdownBlock: Equatable, Sendable {
             cursor = text.index(after: cursor)
         }
         return text[cursor...].hasPrefix("```")
-    }
-
-    /// Whether only whitespace comes before `index` in `text`, read backwards
-    /// for the reason `opensFence` reads forward.
-    private static func onlyWhitespaceBefore(_ text: String, _ index: String.Index) -> Bool {
-        let spaces = CharacterSet.whitespaces
-        var cursor = index
-        while cursor != text.startIndex {
-            let previous = text.index(before: cursor)
-            guard let scalar = text[previous].unicodeScalars.first, spaces.contains(scalar) else { return false }
-            cursor = previous
-        }
-        return true
     }
 
     private static func heading(_ line: String) -> MarkdownBlock? {
