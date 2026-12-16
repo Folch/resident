@@ -117,15 +117,10 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         // start tags only, so an equals sign in ordinary text or in an SVG label
         // is left alone.
         text = removeHandlers(in: text)
-        // URLs that run code or load a page of their own. A quoted value first,
-        // then the unquoted one. The first letter of the scheme may be written
-        // as an entity (`&#106;avascript:`), so both spellings are matched;
-        // "avascript:" on its own is no scheme anything uses.
-        let attr = #"(href|src|xlink:href|action|formaction)(\s*=\s*)"#
-        let entity = #"(?:&#(?:0*106|x0*6a);?|&colon;)?"#
-        let scheme = #"(?:javascript|avascript|vbscript|bscript|livescript|data\s*:\s*text\s*/\s*html)"#
-        text = replace("(?i)\(attr)([\"'])\\s*\(entity)\\s*\(scheme)[^\"']*([\"'])", in: text, with: "$1$2$3about:blank$4")
-        text = replace("(?i)\(attr)\(entity)\\s*\(scheme)[^\\s\">]*", in: text, with: "$1$2about:blank")
+        // URLs that run code or fetch a page of their own. The value is decoded
+        // before it is judged, so an entity, a capital letter or a stray tab in
+        // the scheme (`&#74;avascript:`, `java&#9;script:`) is the same scheme.
+        text = neutralizeDangerousURLs(in: text)
         return text
     }
 
@@ -173,6 +168,82 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
             searchFrom = tag.range.location + (cleanedTag as NSString).length
         }
         return result
+    }
+
+    /// A URL attribute whose value can run code or fetch a page: href, src,
+    /// xlink:href, action, formaction. The value is quoted, unquoted, or empty.
+    static let urlPattern = #"(?i)\b(href|xlink:href|src|action|formaction)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'<>=]+)"#
+
+    /// Rewrites values whose scheme runs code or is a page of its own
+    /// (`javascript:`, `vbscript:`, `livescript:`, `data:text/html`) to
+    /// `about:blank`, in whatever spelling they arrived in.
+    static func neutralizeDangerousURLs(in markup: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: urlPattern) else { return markup }
+        var result = markup
+        var searchFrom = 0
+        while searchFrom <= (result as NSString).length {
+            let scope = NSRange(location: searchFrom, length: (result as NSString).length - searchFrom)
+            guard searchFrom < (result as NSString).length,
+                let match = regex.firstMatch(in: result, range: scope)
+            else { break }
+            let valueRange = match.range(at: 3)
+            let value = (result as NSString).substring(with: valueRange)
+            let bare = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            if isDangerousScheme(decodedURL(bare)) {
+                let replacement = value.hasPrefix("\"") || value.hasPrefix("'")
+                    ? "\(value.first!)about:blank\(value.first!)" : "about:blank"
+                result = (result as NSString).replacingCharacters(
+                    in: valueRange, with: replacement)
+                searchFrom = valueRange.location + (replacement as NSString).length
+            } else {
+                searchFrom = match.range.location + match.range.length
+            }
+        }
+        return result
+    }
+
+    /// The value of a URL attribute as a browser would read it: entities decoded
+    /// (`&#74;`, `&#x6A;`, `&colon;`, `&tab;`), whitespace and control characters
+    /// dropped, case folded.
+    static func decodedURL(_ value: String) -> String {
+        var text = value
+        for (entity, character) in [("&colon;", ":"), ("&tab;", "\t"), ("&newline;", "\n")] {
+            text = text.replacingOccurrences(of: entity, with: character)
+        }
+        // Numeric entities, decimal and hexadecimal.
+        for pattern in ["&#0*(\\d+);", "&#x0*([0-9a-fA-F]+);"] {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let source = text as NSString
+            var decoded = text
+            var offset = 0
+            regex.enumerateMatches(in: decoded, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, let digits = Range(match.range(at: 1), in: decoded),
+                    let code = UInt32(decoded[digits], radix: pattern.hasPrefix("&#x") ? 16 : 10),
+                    let scalar = Unicode.Scalar(code)
+                else { return }
+                let start = decoded.index(decoded.startIndex, offsetBy: match.range.location - offset)
+                let end = decoded.index(start, offsetBy: match.range.length)
+                decoded.replaceSubrange(start..<end, with: String(Character(scalar)))
+                offset += match.range.length - String(scalar).utf16.count
+            }
+            text = decoded
+        }
+        // Whitespace and control characters anywhere in the value are noise a
+        // browser skips inside a scheme.
+        let kept = text.unicodeScalars.filter { !$0.properties.isWhitespace && $0.value >= 0x20 && $0 != "\u{7F}" }
+        return String(kept).lowercased()
+    }
+
+    /// Whether a decoded URL value is a scheme that runs code or is a page of
+    /// its own. Other `data:` values (an image, a font) are not: the page's
+    /// policy allows `data:` images and nothing further.
+    static func isDangerousScheme(_ decoded: String) -> Bool {
+        for scheme in ["javascript:", "vbscript:", "livescript:"] where decoded.hasPrefix(scheme) { return true }
+        if decoded.hasPrefix("data:") {
+            let rest = decoded.dropFirst("data:".count)
+            return rest.hasPrefix("text/html") || rest.hasPrefix("application/xhtml")
+        }
+        return false
     }
 }
 

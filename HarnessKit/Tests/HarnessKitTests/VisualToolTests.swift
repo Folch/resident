@@ -162,6 +162,31 @@ struct VisualArtifactTests {
         #expect(!unquoted.markup.lowercased().contains("<meta"))
         #expect(!unquoted.markup.lowercased().contains("evil"))
     }
+
+    @Test func removesSchemesHiddenByEntitiesCaseOrWhitespace() throws {
+        // A browser decodes entities and ignores case and stray characters
+        // inside a scheme, so the check has to see what it sees.
+        for value in [
+            "&#74;avascript:alert(1)", "java&#9;script:alert(1)", "JaVaScRiPt:alert(1)",
+            "  javascript:alert(1)", "java&Tab;script:alert(1)",
+            "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+        ] {
+            let artifact = try VisualArtifact(
+                kind: .html, title: "", content: "<a href=\"\(value)\">x</a>")
+            let markup = artifact.markup.lowercased()
+            #expect(!markup.contains("avascript"), "\(value) got through")
+            #expect(!markup.contains("text/html"), "\(value) got through")
+        }
+    }
+
+    @Test func keepsOrdinaryURLs() throws {
+        let artifact = try VisualArtifact(
+            kind: .html, title: "",
+            content: ##"<img src="https://example.com/a.png"><a href="#top">t</a><a href="/local">l</a>"##)
+        #expect(artifact.markup.contains("https://example.com/a.png"))
+        #expect(artifact.markup.contains(##"href="#top""##))
+        #expect(artifact.markup.contains(##"href="/local""##))
+    }
 }
 
 struct ShowVisualToolTests {
