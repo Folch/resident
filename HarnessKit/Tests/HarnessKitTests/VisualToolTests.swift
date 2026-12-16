@@ -88,6 +88,31 @@ struct VisualArtifactTests {
         #expect(artifact.markup.hasPrefix("<svg"))
     }
 
+    @Test func aWallOfWhitespaceDoesNotStallTheUnfence() {
+        // The closing fence was read by a pattern whose `\s*` backtracks over
+        // the whole run from every position it tries when no ``` is there to
+        // close it: at the size a reply can reach that held the main thread
+        // for minutes. The last ``` is looked for directly now, and a wall
+        // with no fence in it goes through in a blink.
+        let wall = "a" + String(repeating: " ", count: VisualArtifact.maximumCharacters - 2) + "b"
+        #expect(wall.count == VisualArtifact.maximumCharacters)
+        let started = Date()
+        let unfenced = VisualArtifact.unfence(wall)
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(elapsed < 2.0, "Unfencing the wall took \(elapsed) seconds")
+        // No fence and nothing to trim: the wall comes back as it went.
+        #expect(unfenced == wall)
+    }
+
+    @Test func aClosingFenceOnlyGoesWhenNothingButWhitespaceFollows() throws {
+        // The last ``` closes the block only when the rest is whitespace: a
+        // ``` with words after it is content, not a closing fence, and stays.
+        let closed = try VisualArtifact(kind: .html, title: "", content: "<div>x</div>\n``` ")
+        #expect(!closed.markup.contains("```"))
+        let kept = try VisualArtifact(kind: .html, title: "", content: "<div>x</div>\n``` still here")
+        #expect(kept.markup.contains("still here"))
+    }
+
     @Test func removesScriptElements() throws {
         let artifact = try VisualArtifact(
             kind: .html, title: "", content: #"<div>Hi</div><script>steal(document.cookie)</script>"#)

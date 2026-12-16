@@ -143,8 +143,17 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         if let opening = firstMatch(of: #"^\s*```[a-zA-Z]*\s*\n"#, in: result) {
             result = String(result[opening.upperBound...])
         }
-        if let closing = firstMatch(of: #"\n?\s*```\s*$"#, in: result) {
-            result = String(result[..<closing.lowerBound])
+        // The closing fence is looked for directly, not by pattern: the
+        // pattern's `\s*` before the ``` backtracks over every character of a
+        // long run of whitespace when no fence is there to close it, and a
+        // reply can be a wall of those. The last ``` is found and it closes
+        // only when nothing but whitespace follows it; the run before it is
+        // trimmed away below either way, so leaving it out of the cut changes
+        // nothing.
+        if let fence = result.range(of: "```", options: .backwards),
+            result[fence.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            result = String(result[..<fence.lowerBound])
         }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
