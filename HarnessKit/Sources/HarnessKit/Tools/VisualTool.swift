@@ -142,6 +142,15 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// from anywhere, and the view cancels every navigation past the first load.
     static func sanitize(_ markup: String, kind: Kind) -> String {
         var text = markup
+        // Elements the parser reads as raw text until their closing tag: an
+        // unclosed one swallows everything after it, the page's own measuring
+        // script included. They go first: what they hid is markup once they
+        // are gone, for the passes below to take care of.
+        for tag in ["textarea", "title", "style", "xmp", "template", "noscript", "noembed", "noframes"] {
+            text = removeUnclosedRawTextTags(of: tag, from: text)
+        }
+        // plaintext never closes: everything after its tag is text by definition.
+        text = removeStartTags(of: "plaintext", from: text)
         // Elements that run code or load whole pages of their own.
         for tag in ["script", "iframe", "object", "embed", "frame", "frameset", "applet"] {
             text = removePaired(tag, from: text)
@@ -231,6 +240,52 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
             }
             result += " "
             rest = rest[rest.index(after: tagEnd)...]
+        }
+        result += String(rest)
+        return result
+    }
+
+    /// Removes the openings of a raw text element that has no closing tag
+    /// after it. The parser reads everything between an opening and its
+    /// closing tag as text, so an unclosed opening swallows the rest of the
+    /// page — the wrapper's measuring script included — and the opening goes:
+    /// its content stays, it was written, and only the tag that swallows
+    /// does not.
+    ///
+    /// An opening paired with a closing tag is left: the parser pairs them
+    /// and swallows nothing. So is everything inside a pair: the parser
+    /// reads it as text, tags and all.
+    static func removeUnclosedRawTextTags(of tag: String, from text: String) -> String {
+        // Without a closing tag anywhere, every opening is unclosed: they
+        // all go in one pass.
+        guard text.range(of: "</\(tag)", options: .caseInsensitive) != nil else {
+            return removeStartTags(of: tag, from: text)
+        }
+        var result = ""
+        var rest = Substring(text)
+        while let open = rest.firstIndex(of: "<") {
+            result += rest[..<open]
+            rest = rest[open...]
+            guard tagNameEnd(of: tag, in: rest) != nil else {
+                result += "<"
+                rest = rest.dropFirst()
+                continue
+            }
+            guard let tagEnd = rest.firstIndex(of: ">") else {
+                result += String(rest)
+                return result
+            }
+            guard let pairEnd = endOfPairedTag(tag, in: rest, from: tagEnd) else {
+                // No closing tag after this opening: it swallows everything
+                // after, and so would every later opening, none of which can
+                // close either. This one goes, and so does every one after;
+                // the text between stays.
+                result += removeStartTags(of: tag, from: String(rest[rest.index(after: tagEnd)...]))
+                return result
+            }
+            // Paired: keep the whole pair, and look on past its closing tag.
+            result += String(rest[..<pairEnd])
+            rest = rest[pairEnd...]
         }
         result += String(rest)
         return result

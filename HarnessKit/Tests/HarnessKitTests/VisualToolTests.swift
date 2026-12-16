@@ -105,6 +105,36 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains("<circle"))
     }
 
+    @Test func anUnclosedRawTextElementDoesNotSwallowThePage() throws {
+        // The parser reads everything between an opening and its closing tag
+        // as text: an unclosed textarea, title or the like would swallow the
+        // rest of the page, the wrapper's measuring script included. The
+        // unclosed openings go; their content stays as text.
+        let unclosed = try VisualArtifact(
+            kind: .html, title: "", content: "<div>Hi</div><textarea>never closed")
+        #expect(!unclosed.markup.lowercased().contains("<textarea"))
+        #expect(unclosed.markup.contains("never closed"))
+        // plaintext never closes: its opening goes the same way.
+        let plain = try VisualArtifact(
+            kind: .html, title: "", content: "<div>Hi</div><plaintext>all text now")
+        #expect(!plain.markup.lowercased().contains("<plaintext"))
+        #expect(plain.markup.contains("all text now"))
+    }
+
+    @Test func aPairedRawTextElementStaysAndWhatItHidesGoes() throws {
+        // A paired opening swallows nothing: it stays, parser and all. But
+        // what an unclosed one would have hidden is markup: the raw text pass
+        // runs first, and a script an unclosed textarea held goes like any
+        // other.
+        let paired = try VisualArtifact(
+            kind: .html, title: "", content: "<div>Hi</div><textarea>a</textarea>")
+        #expect(paired.markup.lowercased().contains("<textarea>"))
+        let hidden = try VisualArtifact(
+            kind: .html, title: "", content: "<div>Hi</div><textarea>x<script>steal()</script>")
+        #expect(!hidden.markup.lowercased().contains("script"))
+        #expect(hidden.markup.contains("Hi"))
+    }
+
     @Test func worksOutTheKindFromTheArguments() throws {
         let svg = try VisualArtifact.artifact(from: ["content": .string(Self.square)])
         #expect(svg.kind == .svg)
