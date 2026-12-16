@@ -263,6 +263,22 @@ struct VisualArtifactTests {
             content: #"<svg width="300px" height="200px"><rect/></svg>"#)
         #expect(artifact.markup.contains(#"viewBox="0 0 300 200""#))
     }
+
+    @Test func leavesAResponsiveWidthAlone() throws {
+        // A percentage is relative to the page, not a stated pixel size: a
+        // viewBox built from it would distort a drawing meant to scale.
+        let artifact = try VisualArtifact(
+            kind: .svg, title: "", content: #"<svg width="100%" height="600"><rect/></svg>"#)
+        #expect(!artifact.markup.lowercased().contains("viewbox"))
+    }
+
+    @Test func numbersTheViewBoxWithoutALocale() {
+        // A comma as the decimal separator makes the viewBox invalid and the
+        // card blank, on any device not set to a dot locale.
+        #expect(VisualArtifact.number(800) == "800")
+        #expect(VisualArtifact.number(800.5) == "800.5")
+        #expect(VisualArtifact.number(0.001) == "0.001")
+    }
 }
 
 struct ShowVisualToolTests {

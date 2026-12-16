@@ -343,12 +343,17 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
             return String(tag[range])
         }.first
         guard let group else { return nil }
+        // A percentage is relative to something the viewBox cannot know: the
+        // drawing is responsive, and injecting a viewBox would distort it.
+        guard !group.contains("%") else { return nil }
         let digits = group.prefix { $0.isNumber || $0 == "." }
         return Double(digits)
     }
 
     static func number(_ value: Double) -> String {
-        String(format: "%g", value)
+        // The locale's decimal separator would put a comma in the viewBox,
+        // which no SVG accepts; this never does.
+        value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
 }
 
