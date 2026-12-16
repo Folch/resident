@@ -57,6 +57,18 @@ struct VisualArtifactTests {
         #expect(artifact.markup.hasPrefix("<svg"))
     }
 
+    @Test func unwrapsFencesClosedWithCarriageReturns() throws {
+        // A reply can end its lines with the pair, and the String's own
+        // regex reading takes the pair as one piece it cannot split between
+        // the whitespace run and the newline: the opening fence was missed
+        // and the language tag rode on top of the drawing. The patterns are
+        // read with the regex engine itself now.
+        let fenced = "```svg\r\n" + Self.square + "\r\n```"
+        let artifact = try VisualArtifact(kind: .svg, title: "", content: fenced)
+        #expect(!artifact.markup.contains("```"))
+        #expect(artifact.markup.hasPrefix("<svg"))
+    }
+
     @Test func removesScriptElements() throws {
         let artifact = try VisualArtifact(
             kind: .html, title: "", content: #"<div>Hi</div><script>steal(document.cookie)</script>"#)

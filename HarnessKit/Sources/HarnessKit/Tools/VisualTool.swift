@@ -123,13 +123,18 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
 
     /// Removes markdown code fences around markup. Small models wrap what they
     /// write in ```svg or ```xml often enough that unwrapping it here keeps the
-    /// chat's own preview from showing the raw source.
+    /// chat's own preview from showing the raw source. The patterns are read
+    /// with the regex engine itself: a reply can end its lines with the `\r\n`
+    /// pair, and the String's own reading takes that pair as one piece it
+    /// cannot split between the whitespace run and the newline, so it would
+    /// miss the opening fence entirely and the language tag would ride on top
+    /// of the drawing.
     static func unfence(_ text: String) -> String {
         var result = text
-        if let opening = result.range(of: #"^\s*```[a-zA-Z]*\s*\n"#, options: .regularExpression) {
+        if let opening = firstMatch(of: #"^\s*```[a-zA-Z]*\s*\n"#, in: result) {
             result = String(result[opening.upperBound...])
         }
-        if let closing = result.range(of: #"\n?\s*```\s*$"#, options: .regularExpression) {
+        if let closing = firstMatch(of: #"\n?\s*```\s*$"#, in: result) {
             result = String(result[..<closing.lowerBound])
         }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -353,6 +358,18 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
         return regex.stringByReplacingMatches(
             in: text, range: NSRange(text.startIndex..., in: text), withTemplate: replacement)
+    }
+
+    /// The range of the first match of `pattern` in `text`, read with the
+    /// regex engine itself: the String's own regex reading takes a `\r\n`
+    /// line ending as one piece it cannot match inside, and a pattern that
+    /// splits that piece — a whitespace run before the newline, say — finds
+    /// no match there at all.
+    static func firstMatch(of pattern: String, in text: String) -> Range<String.Index>? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+        else { return nil }
+        return Range(match.range, in: text)
     }
 
     /// The handlers among a tag's attributes, in any spelling: separated by a
