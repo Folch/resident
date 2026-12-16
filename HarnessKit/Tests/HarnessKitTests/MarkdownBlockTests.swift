@@ -55,6 +55,21 @@ struct MarkdownBlockTests {
         #expect(!languages.contains("svg"), "\(blocks)")
     }
 
+    @Test func aTagAtTheLineStartDoesNotInventAFence() {
+        // The same trap at the line's own start: the tag comes off, and the
+        // fence right after it would ride up to the start the trim leaves.
+        // A word joiner stands in: it is no whitespace, so the trimmed line
+        // stops before the fence and the text stays text.
+        for line in ["<details>```svg", "<br>```svg", "</details>```svg", "<details open>```svg"] {
+            let blocks = MarkdownBlock.parse(line + "\n<svg viewBox=\"0 0 2 2\"></svg>\n```")
+            let languages = blocks.compactMap { block -> String? in
+                if case .code(let language, _, _) = block { return language }
+                return nil
+            }
+            #expect(!languages.contains("svg"), "\(line) invented a fence: \(blocks)")
+        }
+    }
+
     @Test func stillTidiesHtmlOutsideFences() {
         let blocks = MarkdownBlock.parse("Use <br> here\n<details><summary>More</summary>inner</details>")
         let text = blocks.map { String(describing: $0) }.joined(separator: "\n")

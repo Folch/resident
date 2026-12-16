@@ -143,7 +143,7 @@ public enum MarkdownBlock: Equatable, Sendable {
     private static func cleanSimpleHTML(_ line: String) -> String {
         var result = line
         for tag in ["<details>", "</details>", "<details open>"] {
-            result = result.replacingOccurrences(of: tag, with: "")
+            result = removingTagWithoutInventingAFence(tag: tag, in: result)
         }
         result = result.replacingOccurrences(of: "<summary>", with: "**")
         result = replacingFenceSafe(tag: "</summary>", in: result, with: "**")
@@ -154,16 +154,37 @@ public enum MarkdownBlock: Equatable, Sendable {
     }
 
     /// Every occurrence of `tag` replaced, followed by the line break it stood
-    /// for — unless the text right after it opens or closes a fence. The parse
-    /// reads lines, and a fence the tidying invented is one the fence tracking
-    /// above never saw: the code after it would render as a drawing.
+    /// for — unless the text right after it opens or closes a fence, in which
+    /// case a space and a word joiner stand in: the parse reads lines, and a
+    /// fence the tidying invented is one the fence tracking above never saw,
+    /// the code after it would render as a drawing. The word joiner is no
+    /// whitespace, so even at the line's start the trimmed line stops before
+    /// the fence; the space keeps the text apart mid-line.
     private static func replacingFenceSafe(tag: String, in text: String, with replacement: String) -> String {
         guard text.contains(tag) else { return text }
         var result = text
         while let range = result.range(of: tag) {
             let after = result[range.upperBound...]
-            let lineBreak = after.trimmingCharacters(in: .whitespaces).hasPrefix("```") ? " " : "\n"
+            let lineBreak = after.trimmingCharacters(in: .whitespaces).hasPrefix("```") ? " \u{2060}" : "\n"
             result.replaceSubrange(range, with: replacement + lineBreak)
+        }
+        return result
+    }
+
+    /// Every occurrence of `tag` removed, unless the removal would let the
+    /// line trim into a fence: when only whitespace comes before the tag and
+    /// the text after it opens one, a space and a word joiner stand in, for
+    /// the reason `replacingFenceSafe` gives. `<details>` carries no line
+    /// break, so unlike that one it only guards the line's own start.
+    private static func removingTagWithoutInventingAFence(tag: String, in text: String) -> String {
+        guard text.contains(tag) else { return text }
+        var result = text
+        while let range = result.range(of: tag) {
+            let before = result[..<range.lowerBound]
+            let after = result[range.upperBound...]
+            let atLineStart = before.trimmingCharacters(in: .whitespaces).isEmpty
+            let exposesFence = after.trimmingCharacters(in: .whitespaces).hasPrefix("```")
+            result.replaceSubrange(range, with: atLineStart && exposesFence ? " \u{2060}" : "")
         }
         return result
     }
