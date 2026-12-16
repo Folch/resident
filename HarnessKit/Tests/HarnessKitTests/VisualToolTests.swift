@@ -305,6 +305,24 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains("Hi"))
     }
 
+    @Test func aGluedFragmentDoesNotBecomeAHandler() throws {
+        // A pass replaces a match with a space, and the space glues what a
+        // match leaves behind onto what follows: `onerror/onerror=z=JS` came
+        // out as `onerror =JS`, which an HTML parser reads as the real
+        // handler `onerror="JS"` on an element that fires. The glued form
+        // matches again, so the pass runs until the output is stable.
+        for content in [
+            "<img src=x onerror/onerror=z=window.__pwned=1>",
+            "<img src=x onerror\u{A0}onerror=z=window.__pwned=1>",
+        ] {
+            let artifact = try VisualArtifact(kind: .html, title: "", content: content)
+            let markup = artifact.markup.lowercased()
+            #expect(!markup.contains("onerror"), "\(content) kept a handler: \(artifact.markup)")
+            #expect(!markup.contains("pwned"), "\(content) kept the payload: \(artifact.markup)")
+            #expect(artifact.markup.contains("<img"), "\(content) lost the tag")
+        }
+    }
+
     @Test func keepsOrdinaryTextThatHasEqualsSigns() throws {
         // The old handler regex ate any "on… =" outside tags too, cutting the
         // text and its closing tag away.

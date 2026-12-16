@@ -407,7 +407,23 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// Removes event handler attributes from the start tags in `markup`. Only
     /// start tags are touched: `Set once = 3` in a paragraph, or `one = 1` in an
     /// SVG label, is text and stays.
+    /// The replacement is a space, and a space can glue what a match leaves
+    /// behind onto what follows it: `onerror/onerror=z=JS` came out as
+    /// `onerror =JS`, which an HTML parser reads as the real handler
+    /// `onerror="JS"` on an element that fires. The glued form matches
+    /// again, so the pass runs until the output is stable. Every pass that
+    /// finds a match shortens the text (a match runs at least six characters
+    /// and its replacement is one), so the loop ends.
     static func removeHandlers(in markup: String) -> String {
+        var result = markup
+        while true {
+            let cleaned = removingHandlersOnce(in: result)
+            if cleaned == result { return result }
+            result = cleaned
+        }
+    }
+
+    private static func removingHandlersOnce(in markup: String) -> String {
         var result = ""
         var rest = Substring(markup)
         while let open = rest.firstIndex(of: "<") {
