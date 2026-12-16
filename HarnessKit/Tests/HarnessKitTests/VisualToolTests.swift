@@ -145,6 +145,29 @@ struct VisualArtifactTests {
         #expect(artifact.markup.contains("</text>"))
     }
 
+    @Test func keepsReadingTheTagPastAQuotedGreaterThan() throws {
+        // A parser holds a quoted value open past a bracket inside it, so the
+        // tag ends at the bracket outside the quotes and the handlers after
+        // the fake bracket are attribute country like any other.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "",
+            content: #"<img src="a>b" onerror=alert(1)><div title=">" onclick="x">Hi</div>"#)
+        let markup = artifact.markup.lowercased()
+        #expect(!markup.contains("onerror"), "\(artifact.markup)")
+        #expect(!markup.contains("onclick"), "\(artifact.markup)")
+        #expect(artifact.markup.contains("Hi"))
+    }
+
+    @Test func keepsAnApostropheOutsideAValue() throws {
+        // An apostrophe that does not open an attribute value is text: the
+        // scan must not swallow the rest of the tag waiting for its pair.
+        let artifact = try VisualArtifact(
+            kind: .html, title: "", content: #"<div class=don't onload="x">Hi</div>"#)
+        let markup = artifact.markup.lowercased()
+        #expect(!markup.contains("onload"), "\(artifact.markup)")
+        #expect(artifact.markup.contains("Hi"))
+    }
+
     // MARK: Review: redirects and obfuscated schemes
 
     @Test func removesMetaRefreshInEverySpelling() throws {

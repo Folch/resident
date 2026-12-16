@@ -156,28 +156,61 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     /// start tags are touched: `Set once = 3` in a paragraph, or `one = 1` in an
     /// SVG label, is text and stays.
     static func removeHandlers(in markup: String) -> String {
-        let tagPattern = "<[a-zA-Z][^>]*>"
-        guard let tagRegex = try? NSRegularExpression(pattern: tagPattern) else { return markup }
-        var result = markup
-        var searchFrom = 0
-        while searchFrom <= (result as NSString).length {
-            let scope = NSRange(location: searchFrom, length: (result as NSString).length - searchFrom)
-            guard searchFrom < (result as NSString).length,
-                let tag = tagRegex.firstMatch(in: result, range: scope)
-            else { break }
-            let whole = (result as NSString).substring(with: tag.range)
+        var result = ""
+        var rest = Substring(markup)
+        while let open = rest.firstIndex(of: "<") {
+            result += rest[..<open]
+            rest = rest[open...]
+            // A start tag: a letter right after the bracket.
+            guard let name = rest.dropFirst().first, name.isASCII, name.isLetter else {
+                result += "<"
+                rest = rest.dropFirst()
+                continue
+            }
+            // The tag ends at the first bracket outside a quoted attribute
+            // value: a parser holds a value open past a bracket inside it, so
+            // `src="a>b" onerror=…` is one tag with a handler, not two.
+            var inValue: Character?
+            var valueMayOpen = false
+            var end: String.Index?
+            var cursor = rest.index(after: rest.startIndex)
+            while cursor != rest.endIndex {
+                let character = rest[cursor]
+                if let holder = inValue {
+                    if character == holder { inValue = nil }
+                } else {
+                    if character == "\"" || character == "'" {
+                        if valueMayOpen { inValue = character }
+                        valueMayOpen = false
+                    } else if character == "=" {
+                        valueMayOpen = true
+                    } else if !character.isWhitespace {
+                        valueMayOpen = false
+                    }
+                    if character == ">" {
+                        end = cursor
+                        break
+                    }
+                }
+                cursor = rest.index(after: cursor)
+            }
+            guard let end else {
+                // An unclosed tag: nothing after it opens another one.
+                result += String(rest)
+                return result
+            }
             // Everything between the tag name and the closing `>` is attribute
             // country: handlers go, the rest of the tag is kept as it is.
-            var head = String(whole.dropFirst())  // past "<"
-            if let end = head.lastIndex(of: ">") {
-                let attributes = head[..<end]
+            var head = String(rest[rest.index(after: rest.startIndex)...end])
+            if let close = head.lastIndex(of: ">") {
+                let attributes = head[..<close]
                 let cleaned = replace(handlerPattern, in: String(attributes), with: " ")
-                head.replaceSubrange(attributes.startIndex..<end, with: cleaned)
+                head.replaceSubrange(attributes.startIndex..<close, with: cleaned)
             }
-            let cleanedTag = "<" + head
-            result = (result as NSString).replacingCharacters(in: tag.range, with: cleanedTag)
-            searchFrom = tag.range.location + (cleanedTag as NSString).length
+            result += "<" + head
+            rest = rest[rest.index(after: end)...]
         }
+        result += String(rest)
         return result
     }
 
