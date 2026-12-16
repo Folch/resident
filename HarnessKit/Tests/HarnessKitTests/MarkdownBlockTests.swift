@@ -1,0 +1,73 @@
+import Foundation
+import Testing
+
+@testable import HarnessKit
+
+struct MarkdownBlockTests {
+    /// The code block among some blocks, or nil.
+    private static func codeBlock(in text: String) -> (language: String, code: String, closed: Bool)? {
+        MarkdownBlock.parse(text).compactMap { block in
+            if case .code(let language, let code, let closed) = block {
+                return (language, code, closed)
+            }
+            return nil
+        }.first
+    }
+
+    @Test func leavesFencedBlocksAlone() {
+        // What is inside a fence is code the model wrote: tidying HTML out of
+        // it changed what a fenced drawing shows — a `<br>` became a line
+        // break and a `<summary>` became literal stars.
+        let block = Self.codeBlock(in: """
+            Text before.
+            ```html
+            Line one<br>Line two
+            <details><summary>More</summary>hidden</details>
+            ```
+            """)
+        #expect(block?.language == "html")
+        #expect(block?.code.contains("Line one<br>Line two") == true)
+        #expect(block?.code.contains("<details><summary>More</summary>") == true)
+        #expect(block?.code.contains("**") == false)
+    }
+
+    @Test func stillTidiesHtmlOutsideFences() {
+        let blocks = MarkdownBlock.parse("Use <br> here\n<details><summary>More</summary>inner</details>")
+        let text = blocks.map { String(describing: $0) }.joined(separator: "\n")
+        #expect(!text.contains("<br>"))
+        #expect(text.contains("**More**"))
+    }
+
+    @Test func aFenceIsClosedOnlyWhenItCloses() {
+        #expect(Self.codeBlock(in: "```svg\n<svg viewBox=\"0 0 2 2\"></svg>\n```")?.closed == true)
+        // Streaming: the fence has not arrived yet, so the block is not finished.
+        #expect(Self.codeBlock(in: "```svg\n<svg view")?.closed == false)
+    }
+
+    @Test func streamingTextStillParsesAsItArrives() {
+        // Half a reply must still render as what it has: a paragraph so far,
+        // a code block so far.
+        let blocks = MarkdownBlock.parse("Hello\n```py\nx = 1")
+        guard blocks.count == 2, case .paragraph(let paragraph) = blocks.first else {
+            Issue.record("Expected a paragraph and a code block, got \(blocks)")
+            return
+        }
+        #expect(paragraph == "Hello")
+    }
+
+    @Test func readsTheBlocksTheViewRenders() {
+        let blocks = MarkdownBlock.parse("""
+            # Title
+            - one
+            - two
+            > quoted
+            | a | b |
+            |---|---|
+            | 1 | 2 |
+            ---
+            """)
+        let kinds = blocks.map { String(describing: $0).prefix { $0 != "(" } }
+        // heading, list, quote, table (both rows), rule.
+        #expect(kinds.count == 5)
+    }
+}
