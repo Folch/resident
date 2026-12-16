@@ -1,0 +1,39 @@
+import Foundation
+import Testing
+
+@testable import HarnessKit
+
+/// The page a visual is shown in is the layer that makes the cleaning a defence
+/// in depth: whatever the sanitizer missed, the policy here runs no script,
+/// loads nothing from anywhere and lets only the page's own report run.
+struct VisualPageTests {
+    static let artifact = try! VisualArtifact(kind: .html, title: "Card", content: "<div>Hi</div>")
+
+    @Test func pageFencesEverythingByDefault() {
+        let page = VisualPage.html(for: Self.artifact, nonce: "abc123")
+        #expect(page.contains("Content-Security-Policy"))
+        #expect(page.contains("default-src 'none'"))
+    }
+
+    @Test func pageAllowsOnlyItsStylesDataImagesAndItsOwnScript() {
+        let page = VisualPage.html(for: Self.artifact, nonce: "abc123")
+        // The drawing's own styles, images embedded in the markup, and the
+        // reporting script — nothing else, remote loads included.
+        #expect(page.contains("style-src 'unsafe-inline'"))
+        #expect(page.contains("img-src data:"))
+        #expect(page.contains("script-src 'nonce-abc123'"))
+        #expect(page.contains(#"<script nonce="abc123">"#))
+        // No inline-script allowance anywhere: handlers the markup brings never run.
+        #expect(!page.contains("script-src 'unsafe-inline'"))
+    }
+
+    @Test func pageCarriesTheMarkup() {
+        #expect(VisualPage.html(for: Self.artifact, nonce: "n").contains("<div>Hi</div>"))
+    }
+
+    @Test func anSvgGetsThePageThatScalesIt() {
+        let svg = try! VisualArtifact(kind: .svg, title: "", content: "<svg viewBox=\"0 0 10 10\"></svg>")
+        let page = VisualPage.html(for: svg, nonce: "n")
+        #expect(page.contains("svg{display:block;max-width:100%;height:auto;}"))
+    }
+}

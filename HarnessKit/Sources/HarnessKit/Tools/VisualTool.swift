@@ -104,7 +104,10 @@ public struct VisualArtifact: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// Cleans markup so it can be shown: no code runs, no handler fires, and
-    /// nothing loads from or navigates to another page.
+    /// nothing loads from or navigates to another page. This is the first layer:
+    /// the page it is shown in (`VisualPage`) fences whatever got through with a
+    /// Content-Security-Policy that runs no script but its own and loads nothing
+    /// from anywhere, and the view cancels every navigation past the first load.
     static func sanitize(_ markup: String, kind: Kind) -> String {
         var text = markup
         // Elements that run code or load whole pages of their own.

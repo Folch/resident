@@ -2,12 +2,13 @@ import HarnessKit
 import SwiftUI
 import WebKit
 
-/// Renders an artifact's markup in a web view and reports how tall its content
+/// Renders an artifact's markup in a web view and reports how big its content
 /// is, so the chat can give it exactly the room it needs.
 ///
-/// The markup arrives already cleaned by `VisualArtifact`: no scripts, no
-/// handlers, nothing that loads or navigates elsewhere. Anything that still
-/// tries to leave the page dies in the navigation delegate.
+/// The markup arrives already cleaned by `VisualArtifact` and is shown inside
+/// `VisualPage`'s Content-Security-Policy, which runs no script but the
+/// reporting one and loads nothing from anywhere. Anything that still tries to
+/// leave the page dies in the navigation delegate.
 struct VisualWebView: UIViewRepresentable {
     let artifact: VisualArtifact
     /// True in the full-screen viewer, where the visual is scrolled and panned.
@@ -27,40 +28,12 @@ struct VisualWebView: UIViewRepresentable {
         webView.scrollView.isScrollEnabled = interactive
         webView.scrollView.bounces = interactive
         webView.scrollView.pinchGestureRecognizer?.isEnabled = false
-        webView.loadHTMLString(Self.page(for: artifact), baseURL: nil)
+        // A fresh nonce per page: only this page's reporting script carries it.
+        webView.loadHTMLString(VisualPage.html(for: artifact, nonce: UUID().uuidString), baseURL: nil)
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
-
-    /// The markup inside a bare page: no margins, no browser chrome, and an SVG
-    /// scaled to the card's width. Color scheme is pinned to light because most
-    /// drawings assume it, whatever the chat is themed.
-    static func page(for artifact: VisualArtifact) -> String {
-        let fitting: String
-        switch artifact.kind {
-        case .svg: fitting = "svg{display:block;max-width:100%;height:auto;}"
-        case .html: fitting = "body{font-family:-apple-system,system-ui,sans-serif;}"
-        }
-        return """
-            <!doctype html><html><head>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <style>html{color-scheme:light only}html,body{margin:0;padding:0;background:transparent;\(fitting)}</style>
-            </head><body>\(artifact.markup)
-            <script>
-            (function () {
-              function report() {
-                var h = Math.max(document.body ? document.body.scrollHeight : 0,
-                                 document.documentElement ? document.documentElement.scrollHeight : 0);
-                window.webkit.messageHandlers.residentVisualHeight.postMessage(Math.ceil(h));
-              }
-              window.addEventListener("load", report);
-              setTimeout(report, 300);
-            })();
-            </script>
-            </body></html>
-            """
-    }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var onHeight: ((CGFloat) -> Void)?
